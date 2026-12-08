@@ -100,7 +100,7 @@ const footprint = exports._footprint = (points, net_indexer, component_indexer, 
             anchor: v => yaml.load(v)
         }
         a.in(type, `${name}.params.${param_name}.type`, Object.keys(converters))
-        if (a.type(value)() == 'string') {
+        if (typeof value == 'string') {
             value = u.template(value, point.meta)
             value = converters[type](value)
         }
