@@ -45,3 +45,28 @@ outlines:
       where: true
       asym: clone
       size: 18
+  # filters that match both halves should only yield the source half under asym: source
+  source-regex:
+    - what: rectangle
+      where: /matrix/
+      asym: source
+      size: 18
+  source-all:
+    - what: rectangle
+      where: true
+      asym: source
+      size: 18
+  # single-half filters place on both halves under asym: both and by default
+  both-point:
+    - what: rectangle
+      where: matrix_c1_r1
+      asym: both
+      size: 18
+  default-point:
+    - what: rectangle
+      where: matrix_c1_r1
+      size: 18
+  default-regex:
+    - what: rectangle
+      where: /matrix/
+      size: 18

@@ -43,6 +43,7 @@ outlines:
   notch:
     - what: polygon
       where: matrix
+      asym: source
       points:
         - shift: [0, 0]
         - shift: [notch, 0]

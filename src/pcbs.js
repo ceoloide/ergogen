@@ -211,7 +211,7 @@ exports.parse = (config, points, outlines, units) => {
         for (const [f_name, f] of Object.entries(footprints_config)) {
             const name = `pcbs.${pcb_name}.footprints.${f_name}`
             a.sane(f, name, 'object')()
-            const asym = a.asym(f.asym || 'source', `${name}.asym`)
+            const asym = a.asym(f.asym || 'both', `${name}.asym`)
             const where = filter(f.where, `${name}.where`, points, units, asym)
             const original_adjust = f.adjust // need to save, so the delete's don't get rid of it below
             const adjust = start => anchor(original_adjust || {}, `${name}.adjust`, points, start)(units)

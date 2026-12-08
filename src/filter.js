@@ -112,7 +112,7 @@ const contains_object = (val) => {
     return false
 }
 
-exports.parse = (config, name, points={}, units={}, asym='source') => {
+exports.parse = (config, name, points={}, units={}, asym='both') => {
 
     let result = []
 
@@ -126,18 +126,24 @@ exports.parse = (config, name, points={}, units={}, asym='source') => {
             result.push(anchor(config, name, points)(units))
         }
         if (['clone', 'both'].includes(asym)) {
-            // this is strict: if the ref of the anchor doesn't have a mirror pair, it will error out
+            // this is strict for `clone` and permissive for `both` when a mirror pair doesn't exist
             // also, we check for duplicates as ref-less anchors mirror to themselves
-            const clone = anchor(config, name, points, undefined, true)(units)
-            if (result.every(p => !p.equals(clone))) {
-                result.push(clone)
+            try {
+                const clone = anchor(config, name, points, undefined, true)(units)
+                if (result.every(p => !p.equals(clone))) {
+                    result.push(clone)
+                }
+            } catch (ex) {
+                if (asym == 'clone' || !ex.message.startsWith('Unknown point reference ')) throw ex
             }
         }
         
     // otherwise, it is treated as a condition to filter all available points
     } else {
         const source = Object.values(points).filter(complex(config, name, units))
-        if (['source', 'both'].includes(asym)) {
+        if (asym == 'source') {
+            result = result.concat(source.filter(p => !p.meta.mirrored))
+        } else if (asym == 'both') {
             result = result.concat(source)
         }
         if (['clone', 'both'].includes(asym)) {

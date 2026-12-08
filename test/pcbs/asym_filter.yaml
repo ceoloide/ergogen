@@ -1,0 +1,39 @@
+points:
+  zones:
+    matrix:
+      columns:
+        pinky:
+        ring:
+      rows:
+        home:
+  mirror:
+    ref: matrix_ring_home
+    distance: 40
+pcbs:
+  source:
+    footprints:
+      - what: via
+        where: /pinky/
+        asym: source
+        params:
+          net: GND
+  clone:
+    footprints:
+      - what: via
+        where: /pinky/
+        asym: clone
+        params:
+          net: GND
+  both:
+    footprints:
+      - what: via
+        where: matrix_pinky_home
+        asym: both
+        params:
+          net: GND
+  default:
+    footprints:
+      - what: via
+        where: matrix_pinky_home
+        params:
+          net: GND
