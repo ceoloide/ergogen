@@ -196,9 +196,10 @@ const outline = (config, name, points, outlines, units) => {
     const origin = anchor(config.origin || {}, `${name}.origin`, points)(units)
     
     // return shape function and its units
-    return [() => {
+    return [point => {
         let o = u.deepcopy(outlines[config.name])
         o = origin.unposition(o)
+        if (point.meta.mirrored) o = m.model.mirror(o, true, false)
         const bbox = m.measure.modelExtents(o)
         return [o, bbox]
     }, units]

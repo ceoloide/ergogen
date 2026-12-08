@@ -1,0 +1,85 @@
+points:
+  zones:
+    matrix:
+      columns:
+        straight:
+          key.bind: [1, 2, 3, 4]
+        rotated:
+          key:
+            splay: 20
+            spread: 20
+      rows:
+        only:
+  mirror: 30
+outlines:
+  _flag:
+    - what: polygon
+      points:
+        - shift: [0, 0]
+        - shift: [6, 0]
+        - shift: [-6, 3]
+  _offset_flag:
+    - what: polygon
+      where:
+        shift: [10, 5]
+        rotate: 15
+      points:
+        - shift: [0, 0]
+        - shift: [6, 0]
+        - shift: [-6, 3]
+  _hook:
+    - what: path
+      segments:
+        - type: line
+          points:
+            - shift: [0, 0]
+            - shift: [6, 0]
+        - type: arc
+          points:
+            - shift: [2, 2]
+            - shift: [-2, 2]
+  _keys:
+    - what: rectangle
+      where: matrix_straight_only
+      asym: both
+      size: 14
+  _rotated_keys:
+    - what: rectangle
+      where: matrix_rotated_only
+      asym: both
+      size: 14
+  reused:
+    - _keys
+    - what: outline
+      name: _flag
+      where: matrix_straight_only
+      asym: both
+      operation: subtract
+  rotated:
+    - _rotated_keys
+    - what: outline
+      name: _flag
+      where: matrix_rotated_only
+      asym: both
+      operation: subtract
+  origin:
+    - _keys
+    - what: outline
+      name: _offset_flag
+      origin:
+        shift: [10, 5]
+        rotate: 15
+      where: matrix_straight_only
+      asym: both
+      operation: subtract
+  bound:
+    - what: outline
+      name: _flag
+      where: matrix_straight_only
+      asym: both
+      bound: true
+  curved:
+    - what: outline
+      name: _hook
+      where: matrix_straight_only
+      asym: both
