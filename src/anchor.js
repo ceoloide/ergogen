@@ -2,6 +2,8 @@ const a = require('./assert')
 const Point = require('./point')
 const m = require('makerjs')
 
+const has_point = (points, ref) => Object.prototype.hasOwnProperty.call(points, ref)
+
 const mirror_ref = exports.mirror = (ref, mirror=true) => {
     if (mirror) {
         if (ref.startsWith('mirror_')) {
@@ -71,7 +73,7 @@ const anchor = exports.parse = (raw, name, points={}, start=new Point(), mirror=
     // Anchor type handling
     //
 
-    if (a.type(raw)() == 'string') {
+    if (typeof raw == 'string') {
         raw = {ref: raw}
     }
 
@@ -98,9 +100,9 @@ const anchor = exports.parse = (raw, name, points={}, start=new Point(), mirror=
 
     if (raw.ref !== undefined) {
         // base case, resolve directly
-        if (a.type(raw.ref)() == 'string') {
+        if (typeof raw.ref == 'string') {
             const parsed_ref = mirror_ref(raw.ref, mirror)
-            a.assert(points[parsed_ref], `Unknown point reference "${parsed_ref}" in anchor "${name}"!`)
+            a.assert(has_point(points, parsed_ref), `Unknown point reference "${parsed_ref}" in anchor "${name}"!`)
             point = points[parsed_ref].clone()
         // recursive case
         } else {
@@ -129,8 +131,11 @@ const anchor = exports.parse = (raw, name, points={}, start=new Point(), mirror=
 
     const resist = a.sane(raw.resist || false, `${name}.resist`, 'boolean')()
     const rotator = (config, name, point) => {
-        // simple case: number gets added to point rotation
-        if (a.type(config)(units) == 'number') {
+        // simple case: number gets added to point rotation unless config names an existing point
+        const is_point = typeof config == 'string' && (
+            has_point(points, config) || has_point(points, mirror_ref(config, mirror))
+        )
+        if (!is_point && a.type(config)(units) == 'number') {
             let angle = a.sane(config, name, 'number')(units)
             point.rotate(angle, false, resist)
         // recursive case: points turns "towards" target anchor

@@ -85,7 +85,7 @@ const simple = (exp, name, units) => {
 const complex = (config, name, units, aggregator=_or) => {
 
     // we branch by type
-    const type = a.type(config)(units)
+    const type = typeof config == 'string' ? 'string' : a.type(config)()
     switch(type) {
 
         // boolean --> either all or nothing

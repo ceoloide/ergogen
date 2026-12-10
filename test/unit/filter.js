@@ -74,4 +74,19 @@ describe('Filter', function() {
         filter.bind(this, 28, '', points).should.throw('Unexpected type')
     })
 
+    it('math names', function() {
+        const list = ['e', 'pi', 'phi', 'tau', 'Infinity', '1', 'u', 'U', 'cx', 'cy', 'thumb']
+        const math_points = Object.fromEntries(
+            list.map(n => [n, new Point(0, 0, 0, {name: n, tags: [n]})])
+        )
+        const units = {u: 19, U: 19.05, cx: 18, cy: 17, thumb: 30}
+        for (const n of list) {
+            names(filter(n, 'f', math_points, units)).should.deep.equal([n])
+        }
+        names(filter('-u', 'f', math_points, units)).should.not.include('u')
+        names(filter('-e', 'f', math_points, units)).should.not.include('e')
+        names(filter(['u', 'e', '1'], 'f', math_points, units)).should.deep.equal(['1', 'e', 'u'])
+        filter.bind(this, 28, 'f', math_points, units).should.throw('Unexpected type "number" found at filter "f"!')
+    })
+
 })

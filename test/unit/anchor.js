@@ -260,4 +260,38 @@ describe('Anchor', function() {
             [1, 1, 10, {}]
         )
     })
+
+    it('math names', function() {
+        const names = ['e', 'pi', 'phi', 'tau', 'Infinity', '1', 'u', 'U', 'cx', 'cy']
+        const math_points = {
+            above: new Point(0, 30),
+            thumb: new Point(0, 40),
+            mirror_only: new Point(0, 40, 0, {mirrored: true})
+        }
+        for (const name of names) {
+            math_points[name] = new Point(0, 0)
+        }
+        for (const name of names) {
+            check(parse({ref: name, shift: [0, 30]}, 'name', math_points)(), [0, 30, 0, {}])
+            check(parse(name, 'name', math_points)(), [0, 0, 0, {}])
+            check(parse({aggregate: {parts: [name, 'above']}}, 'name', math_points)(), [0, 15, 0, {}])
+        }
+        // inherited Object.prototype names and unquoted numerals still fail as references
+        parse('toString', 'name', math_points).should.throw('Unknown point reference "toString" in anchor "name"!')
+        parse(1, 'name', math_points).should.throw('Field "name" should be of type object!')
+        parse({ref: 1}, 'name', math_points).should.throw('Field "name.ref" should be of type object!')
+        // orient and rotate resolve an existing point before treating a string as a numeric angle
+        const units = {thumb: 30, tilt: 15, only: 45, e: 12, u: 19}
+        check(parse({orient: 'thumb'}, 'name', math_points)(units), [0, 0, 0, {}])
+        check(parse({rotate: 'thumb'}, 'name', math_points)(units), [0, 0, 0, {}])
+        check(parse({ref: 'above', orient: 'e'}, 'name', math_points)(units), [0, 30, -180, {}])
+        check(parse({ref: 'above', orient: 'u'}, 'name', math_points)(units), [0, 30, -180, {}])
+        check(parse({orient: '+thumb'}, 'name', math_points)(units), [0, 0, 30, {}])
+        check(parse({orient: 'tilt'}, 'name', math_points)(units), [0, 0, 15, {}])
+        check(parse({orient: 30}, 'name', math_points)(units), [0, 0, 30, {}])
+        // mirrored orient resolves clone-only points and rejects unmirrored points instead of rotating by variable
+        check(parse({orient: 'only'}, 'name', math_points, undefined, true)(units), [0, 0, 0, {}])
+        const bad_mirror_orient = () => parse({orient: 'thumb'}, 'name', math_points, undefined, true)(units)
+        bad_mirror_orient.should.throw('Unknown point reference "mirror_thumb" in anchor "name.orient"!')
+    })
 })

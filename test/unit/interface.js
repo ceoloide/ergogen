@@ -475,6 +475,48 @@ describe('Interface', function() {
         should.not.exist(inherited.units.b)
     })
 
+    it('math-named points', async function() {
+        const res = await ergogen.process(`
+variables:
+  thumb: 30
+  tilt: 15
+points:
+  zones:
+    e:
+    u:
+      anchor:
+        shift: [5, 5]
+    thumb:
+      anchor:
+        shift: [0, 40]
+    above:
+      anchor:
+        ref: e
+        shift: [0, 30]
+    home:
+      anchor:
+        orient: thumb
+    angle_expr:
+      anchor:
+        orient: +thumb
+    angle_var:
+      anchor:
+        orient: tilt
+outlines:
+  plate:
+    - what: rectangle
+      where: u
+      size: 18
+`, {debug: true})
+        res.points.above.x.should.equal(0)
+        res.points.above.y.should.equal(30)
+        res.points.home.r.should.equal(0)
+        res.points.angle_expr.r.should.equal(30)
+        res.points.angle_var.r.should.equal(15)
+        res.outlines.plate.dxf.should.contain('-4')
+        res.outlines.plate.dxf.should.contain('14')
+    })
+
     it('svg', async function() {
         const result_svg = await ergogen.process(medium, {svg: true})
         result_svg.should.have.nested.property('outlines.export.svg')
