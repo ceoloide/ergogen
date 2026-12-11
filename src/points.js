@@ -240,14 +240,15 @@ const render_zone = exports._render_zone = (zone_name, zone, anchor, global_key,
 }
 
 const parse_axis = exports._parse_axis = (config, name, points, units) => {
-    if (!['number', 'undefined'].includes(a.type(config)(units))) {
-        const mirror_obj = a.sane(config, name, 'object')()
-        const distance = a.sane(mirror_obj.distance || 0, `${name}.distance`, 'number')(units)
-        delete mirror_obj.distance
-        let axis = anchor_lib.parse(mirror_obj, name, points)(units).x
-        axis += distance / 2
-        return axis
-    } else return config === undefined ? undefined : a.sane(config, name, 'number')(units)
+    if (config === undefined) return undefined
+    const type = a.type(config)(units)
+    if (type == 'number') return a.sane(config, name, 'number')(units)
+    let distance = 0
+    if (type == 'object') {
+        distance = a.sane(config.distance || 0, `${name}.distance`, 'number')(units)
+        delete config.distance
+    }
+    return anchor_lib.parse(config, name, points)(units).x + distance / 2
 }
 
 const perform_mirror = exports._perform_mirror = (point, axis, units) => {
