@@ -402,7 +402,7 @@ exports.parse = (config, points, units) => {
             const operation = u[a.in(part.operation || 'add', `${name}.operation`, ['add', 'subtract', 'intersect', 'stack'])]
             const what = a.in(part.what || 'outline', `${name}.what`, Object.keys(whats))
             const bound = !!part.bound
-            const asym = a.asym(part.asym || 'source', `${name}.asym`)
+            const asym = a.asym(part.asym || 'both', `${name}.asym`)
 
             // `where` is delayed until we have all, potentially what-dependent units
             // default where is [0, 0], as per filter parsing

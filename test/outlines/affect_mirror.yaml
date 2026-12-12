@@ -23,6 +23,7 @@ outlines:
           # we do NOT specify `affect: xyr` here
         - shift: [-3,-3]
           orient: 30
+      asym: source
       size: [6,6]
       operation: stack
     rt:
@@ -32,6 +33,7 @@ outlines:
           affect: xyr
         - shift: [-3,-3]
           orient: 30
+      asym: source
       size: [6,6]
       operation: stack
     lb:
@@ -41,6 +43,7 @@ outlines:
           # again, no `affect: xyr`
         - shift: [-3,-3]
           orient: 30
+      asym: source
       size: [6,6]
       operation: stack
     lt:
@@ -50,5 +53,6 @@ outlines:
           affect: xyr
         - shift: [-3,-3]
           orient: 30
+      asym: source
       size: [6,6]
       operation: stack

@@ -50,6 +50,7 @@ pcbs:
         what: arrobj_test
         where:
           ref: matrix
+        asym: source
         params:
           start: '{x: {{magic_value}}, y: {{magic_value}}}'
           end: '[[6, 6], [7, {{magic_value}}]]'

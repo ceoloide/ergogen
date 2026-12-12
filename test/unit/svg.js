@@ -515,8 +515,8 @@ describe('SVG', function() {
             // a source point at x 0 and its mirror at x 40
             const points = {zones: {matrix: null}, mirror: {distance: 40}}
             const x_span = async part => (await shape(part, points)).bounds.map(([x]) => x)
-            const source = {where: 'matrix'}
-            const mirrored = {where: 'mirror_matrix'}
+            const source = {where: 'matrix', asym: 'source'}
+            const mirrored = {where: 'matrix', asym: 'clone'}
             const flag = 'M 0 0 L 0 -2.5 L -2.5 -2.5 L -2.5 5 Z'
             // the shape is flipped on mirrored points by default, and kept as drawn with resist
             ;(await x_span({...source, paths: flag})).should.deep.equal([-2.5, 0])
