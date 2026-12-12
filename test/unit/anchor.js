@@ -185,10 +185,10 @@ describe('Anchor', function() {
             parse({orient: 'ten', shift: [0, Math.SQRT2]}, 'name', points)(),
             [1, 1, -45, {}]
         )
-        // a name that is both a point and a variable is still a number
+        // a name that is both a point and a variable is the point
         check(
             parse({orient: 'ten'}, 'name', points)({ten: 30}),
-            [0, 0, 30, {}]
+            [0, 0, -45, {}]
         )
     })
 
@@ -258,6 +258,31 @@ describe('Anchor', function() {
             parse('ten', 'name', points)(),
             [10, 10, -90, {label: 'ten'}]
         )
+    })
+
+    it('point names', function() {
+        const named = {
+            above: new Point(0, 30),
+            thumb: new Point(0, 40),
+            mirror_only: new Point(-40, 0, 0, {mirrored: true})
+        }
+        const units = {thumb: 30, only: 45}
+        // orient and rotate turn towards a point before reading its name as an angle
+        check(parse({ref: 'above', orient: 'thumb'}, 'name', named)(units), [0, 30, 0, {}])
+        check(parse({ref: 'above', rotate: 'thumb'}, 'name', named)(units), [0, 30, 0, {}])
+        check(parse({orient: 'only'}, 'name', named, undefined, true)(units), [0, 0, 90, {}])
+        // numbers and expressions still rotate by the angle
+        check(parse({orient: 30}, 'name', named)(units), [0, 0, 30, {}])
+        check(parse({orient: '+thumb'}, 'name', named)(units), [0, 0, 30, {}])
+        check(parse({rotate: 'only'}, 'name', named)(units), [0, 0, 45, {}])
+        // on the mirrored side, the point name asks for its mirror pair
+        parse({orient: 'thumb'}, 'name', named, undefined, true).bind(this, units).should.throw(
+            'Unknown point reference "mirror_thumb" in anchor "name.orient"!'
+        )
+        // inherited object properties are not points
+        for (const ref of ['toString', 'constructor', '__proto__']) {
+            parse({ref}, 'name', named).should.throw(`Unknown point reference "${ref}" in anchor "name"!`)
+        }
     })
 
     it('array', function() {
