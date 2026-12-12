@@ -1,0 +1,34 @@
+points:
+  zones:
+    matrix:
+      columns:
+        pinky:
+        ring:
+      rows:
+        home:
+  mirror:
+    ref: matrix_ring_home
+    distance: 40
+pcbs:
+  # /pinky/ matches both halves, but an explicit asym: source only places on the source half
+  source:
+    footprints:
+      - what: via
+        where: /pinky/
+        asym: source
+        params:
+          net: GND
+  clone:
+    footprints:
+      - what: via
+        where: /pinky/
+        asym: clone
+        params:
+          net: GND
+  # an omitted asym still places on every match
+  default:
+    footprints:
+      - what: via
+        where: /pinky/
+        params:
+          net: GND

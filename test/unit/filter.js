@@ -25,8 +25,12 @@ describe('Filter', function() {
         filter(true, '', points).should.deep.equal(Object.values(points))
         filter(false, '', points).should.deep.equal([])
         // points should only be returned on their respective halves
-        // - so `source` is every match
-        filter(true, '', points, undefined, 'source').should.deep.equal(Object.values(points))
+        // - so `source` is every non-mirrored match, while an omitted `asym` keeps every match (as above)
+        filter(true, '', points, undefined, 'source').should.deep.equal([points.one, points.two, points.three])
+        filter('/^o/', '', points, undefined, 'source').should.deep.equal([points.one, points.three])
+        // a match on the mirrored half only yields nothing, unless `asym` is omitted
+        filter('mirror_one', '', points, undefined, 'source').should.deep.equal([])
+        filter('mirror_one', '', points).should.deep.equal([points.mirror_one])
         // - `clone` is the mirror image of every match, which maps one to mirror_one, and two/three to nothing (as they don't have mirror parts)
         // mirror_one is not cloned back to one, as its source half also matched
         filter(true, '', points, undefined, 'clone').should.deep.equal([points.mirror_one])
@@ -40,6 +44,11 @@ describe('Filter', function() {
         filter({}, '', points, undefined, 'source').should.deep.equal([anchor({}, '', points)()])
         filter({}, '', points, undefined, 'clone').should.deep.equal([anchor({}, '', points)()])
         filter({}, '', points, undefined, 'both').should.deep.equal([anchor({}, '', points)()])
+        // anchors are resolved as written under `source`, even when they refer to a mirrored point
+        filter({ref: 'mirror_one'}, '', points, undefined, 'source').should.deep.equal([points.mirror_one])
+        // and both `clone` and `both` are strict about anchors without a mirror pair
+        filter.bind(this, {ref: 'two'}, '', points, undefined, 'clone').should.throw('Unknown point reference "mirror_two"')
+        filter.bind(this, {ref: 'two'}, '', points, undefined, 'both').should.throw('Unknown point reference "mirror_two"')
     })
 
     const names = points => points.map(p => p.meta.name)

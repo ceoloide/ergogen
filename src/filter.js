@@ -112,7 +112,8 @@ const contains_object = (val) => {
     return false
 }
 
-exports.parse = (config, name, points={}, units={}, asym='source') => {
+// an undefined `asym` means it was omitted, which keeps every match without excluding mirrored points
+exports.parse = (config, name, points={}, units={}, asym) => {
 
     let result = []
 
@@ -122,7 +123,7 @@ exports.parse = (config, name, points={}, units={}, asym='source') => {
 
     // if a filter decl is an object, or an array that contains an object at any depth, it is an anchor
     } else if (contains_object(config)) {
-        if (['source', 'both'].includes(asym)) {
+        if (asym != 'clone') {
             result.push(anchor(config, name, points)(units))
         }
         if (['clone', 'both'].includes(asym)) {
@@ -137,7 +138,10 @@ exports.parse = (config, name, points={}, units={}, asym='source') => {
     // otherwise, it is treated as a condition to filter all available points
     } else {
         const source = Object.values(points).filter(complex(config, name, units))
-        if (['source', 'both'].includes(asym)) {
+        if (asym == 'source') {
+            // an explicit `source` keeps the non-mirrored half only, even if just mirrored points matched
+            result = result.concat(source.filter(p => !p.meta.mirrored))
+        } else if (asym != 'clone') {
             result = result.concat(source)
         }
         if (['clone', 'both'].includes(asym)) {
