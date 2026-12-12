@@ -189,4 +189,44 @@ describe('Units', function() {
         formulas.circumference.should.be.closeTo(20 * Math.PI, 1e-12)
     })
 
+    it('inherited object names', function() {
+        const names = [
+            'constructor', 'toString', 'toLocaleString', 'valueOf',
+            'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable',
+            '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__', '__proto__'
+        ]
+        // names inherited by every object are ordinary units, and later formulas can use them
+        for (const section of ['units', 'variables']) {
+            for (const key of names) {
+                const res = u.parse({
+                    [section]: {
+                        [key]: 5,
+                        next: 1,
+                        after: `${key} + next`
+                    }
+                })
+                res[key].should.equal(5)
+                res.next.should.equal(1)
+                res.after.should.equal(6)
+                Object.getPrototypeOf(res).should.equal(Object.prototype)
+            }
+        }
+    })
+
+    it('functions', function() {
+        // a function defined in one unit sees later changes to the units it uses
+        for (const section of ['units', 'variables']) {
+            const res = u.parse({
+                [section]: {
+                    pitch: 5,
+                    setup: '[(scale_pitch(x) = x * pitch), 1][2]',
+                    update: 'pitch = 10',
+                    gap: 'scale_pitch(2)'
+                }
+            })
+            res.pitch.should.equal(10)
+            res.gap.should.equal(20)
+        }
+    })
+
 })

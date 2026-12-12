@@ -1,5 +1,6 @@
 const m = require('makerjs')
 const mathjs = require('mathjs')
+const u = require('./utils')
 
 const assert = exports.assert = (exp, msg) => {
     if (!exp) {
@@ -52,8 +53,17 @@ exports.math_constants = new Set(
         .map(([key]) => key)
 )
 
+// a live map view of the units, since mathjs refuses or breaks on plain object keys like "constructor" or "toString", but not on map keys
+const scope = exports._scope = units => ({
+    has: key => u.has(units, key),
+    get: key => u.has(units, key) ? units[key] : undefined,
+    // assignments land in the units, defined so that "__proto__" stays an own key
+    set: (key, value) => Object.defineProperty(units, key, {value, writable: true, enumerable: true, configurable: true}),
+    keys: () => Object.keys(units).values()
+})
+
 const mathnum = exports.mathnum = raw => units => {
-    return math.evaluate(`${raw}`, units || {})
+    return math.evaluate(`${raw}`, scope(units || {}))
 }
 
 // the type as written, so a string stays a string even if it would evaluate as math

@@ -22,7 +22,9 @@ exports.parse = (config = {}) => {
     for (const [key, val] of Object.entries(merged)) {
         const section = Object.prototype.hasOwnProperty.call(raw_variables, key) ? 'variables' : 'units'
         a.assert(!a.math_constants.has(key), `Field "${section}.${key}" cannot redefine mathjs constant "${key}"!`)
-        units[key] = a.sane(val, `${section}.${key}`, 'number')(units)
+        const value = a.sane(val, `${section}.${key}`, 'number')(units)
+        // defined, not assigned, so that "__proto__" is an own unit and not the prototype
+        Object.defineProperty(units, key, {value, writable: true, enumerable: true, configurable: true})
     }
     return units
 }

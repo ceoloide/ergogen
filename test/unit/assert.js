@@ -7,6 +7,31 @@ describe('Assert', function() {
         a.mathnum('1')().should.equal(1)
         a.mathnum('1 + 2')().should.equal(3)
         a.mathnum('nope').should.throw('symbol')
+        // assignments land in the units as own keys, so "__proto__" never replaces their prototype
+        for (const value of ['{injected: 99}', 'null', '5']) {
+            const units = {a: 1}
+            a.mathnum(`__proto__ = ${value}`)(units)
+            Object.getPrototypeOf(units).should.equal(Object.prototype)
+            Object.keys(units).should.deep.equal(['a', '__proto__'])
+        }
+        const units = {a: 1}
+        a.mathnum('__proto__ = 5')(units).should.equal(5)
+        a.mathnum('__proto__ + a')(units).should.equal(6)
+    })
+
+    it('scope', function() {
+        // a live view of the units that only sees their own keys
+        const units = {a: 1}
+        const scope = a._scope(units)
+        scope.has('a').should.be.true
+        scope.get('a').should.equal(1)
+        scope.has('toString').should.be.false
+        should.not.exist(scope.get('toString'))
+        scope.set('b', 2)
+        units.b.should.equal(2)
+        units.c = 3
+        scope.get('c').should.equal(3)
+        Array.from(scope.keys()).should.deep.equal(['a', 'b', 'c'])
     })
 
     it('triangle_sss', function() {
