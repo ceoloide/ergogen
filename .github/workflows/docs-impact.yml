@@ -1,0 +1,26 @@
+name: Docs impact
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  contents: read
+# a new event on a pull request cancels the run for the previous one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  docs-impact:
+    name: Docs impact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the full history lets git find the merge base of the pull request
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+      - run: node --test .github/scripts/docs-impact.test.mjs
+      # the script reads the pull request from GITHUB_EVENT_PATH, so no PR text reaches the shell
+      - run: node .github/scripts/docs-impact.mjs
