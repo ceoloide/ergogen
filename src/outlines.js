@@ -350,22 +350,50 @@ const expand_shorthand = (config, name, units) => {
     }
 }
 
+// makerjs returns nothing at all for a model without paths
+const find_chains = model => m.model.findChains(model) || []
+
+// fillets skip the corners of lines that are too short, so lines that continue each other are merged first
+const merge_lines = model => {
+    const graph = new m.PointGraph()
+    m.model.walk(model, {onPath: ref => {
+        for (const p of m.point.fromPathEnds(ref.pathContext)) {
+            graph.insertValueIdAtPoint(graph.insertValue(ref), p)
+        }
+    }})
+    graph.mergeNearestSinglePoints(0.005) // same tolerance as in findChains
+
+    // the earlier line in chain order absorbs the later one
+    const order = find_chains(model).flatMap(chain => chain.links.map(link => link.walkedPath.pathContext))
+    const absorbed = new Map()
+    const current = ref => absorbed.has(ref) ? current(absorbed.get(ref)) : ref
+
+    graph.forEachPoint((p, refs) => {
+        // contours touch each other (or themselves) where more than two paths meet,
+        // and merging two of those would leave the others without an endpoint to connect to
+        if (refs.length != 2 || refs.some(ref => ref.pathContext.type != 'line')) return
+        const [first, second] = refs.map(current)
+            .sort((a, b) => order.indexOf(a.pathContext) - order.indexOf(b.pathContext))
+        const lines = [first.pathContext, second.pathContext]
+        if (!m.measure.isSlopeEqual(...lines.map(m.measure.lineSlope))) return
+
+        // the far ends are kept as they are, so whatever else connects there stays connected
+        const distance = end => m.measure.pointDistance(end, p)
+        const [origin, end] = lines
+            .map(line => distance(line.origin) > distance(line.end) ? line.origin : line.end)
+            .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+        // lines of stacked shapes can also fold back onto each other instead of continuing
+        if (!m.measure.isBetweenPoints(p, {origin, end}, true)) return
+        Object.assign(first.pathContext, {origin, end})
+        absorbed.set(second, first)
+        delete second.modelContext.paths[second.pathId]
+    })
+}
+
 const fillet_outline = (model, part_name, radius) => {
     m.model.originate(model)
-    for (const chain of m.model.findChains(model)) {
-        // simplify each chain on its own so stacked shapes keep separate chains
-        const chain_model = {paths: {}}
-        for (const [link_index, link] of chain.links.entries()) {
-            chain_model.paths[`p_${link_index}`] = link.walkedPath.pathContext
-        }
-        m.model.simplify(chain_model)
-        for (const [link_index, link] of chain.links.entries()) {
-            if (!chain_model.paths[`p_${link_index}`]) {
-                delete link.walkedPath.modelContext.paths[link.walkedPath.pathId]
-            }
-        }
-    }
-    for (const [index, chain] of m.model.findChains(model).entries()) {
+    merge_lines(model)
+    for (const [index, chain] of find_chains(model).entries()) {
         model.models[`fillet_${part_name}_${index}`] = m.chain.fillet(chain, radius)
     }
 }
