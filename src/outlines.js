@@ -356,22 +356,87 @@ const expand_shorthand = (config, name, units) => {
     }
 }
 
+// makerjs returns nothing at all for a model without paths
+const find_chains = model => m.model.findChains(model) || []
+
+// two lines merge where one continues the other
+const merge_lines = (lines, p) => {
+    if (!m.measure.isSlopeEqual(...lines.map(m.measure.lineSlope))) return
+
+    // the far ends are kept as they are, so whatever else connects there stays connected
+    const distance = end => m.measure.pointDistance(end, p)
+    const [origin, end] = lines
+        .map(line => distance(line.origin) > distance(line.end) ? line.origin : line.end)
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    // lines of stacked shapes can also fold back onto each other instead of continuing
+    if (!m.measure.isBetweenPoints(p, {origin, end}, true)) return
+    return {origin, end}
+}
+
+// two arcs merge where one continues the other along the same circle
+const merge_arcs = (arcs, p, model_arcs) => {
+    // anything but the very same circle would move the far end of the absorbed arc
+    const circle = arc => [...arc.origin, arc.radius]
+    const on_circle = arc => circle(arc).every((val, i) => m.round(val - circle(arcs[0])[i]) == 0)
+    if (!on_circle(arcs[1])) return
+    // a stacked copy running through p would end up under the merged arc, and the two would form a loop of their own
+    const angle = m.angle.ofPointInDegrees(arcs[0].origin, p)
+    const runs_through = arc => !arcs.includes(arc) && on_circle(arc) && m.measure.isBetweenArcAngles(angle, arc, true)
+    if ([...model_arcs].some(runs_through)) return
+    // arcs run counterclockwise, so the one that ends at p continues into the one that starts there,
+    // while arcs of stacked shapes that both start or both end at p fold back onto each other
+    const ends_at_p = arc => {
+        const [start, end] = m.point.fromArc(arc)
+        return m.measure.pointDistance(end, p) < m.measure.pointDistance(start, p)
+    }
+    if (ends_at_p(arcs[0]) == ends_at_p(arcs[1])) return
+    const [before, after] = ends_at_p(arcs[0]) ? arcs : [arcs[1], arcs[0]]
+    // the halves of a split circle meet again at their far ends, and fillet cannot follow a single closed arc
+    const gap = 360 - m.angle.ofArcSpan(before) - m.angle.ofArcSpan(after)
+    if (gap * Math.PI / 180 * before.radius <= 0.005) return
+    // split circles can leave angles past 360, and fillet resets only the end it trims
+    return {startAngle: m.angle.noRevolutions(before.startAngle), endAngle: m.angle.noRevolutions(after.endAngle)}
+}
+
+// fillets skip the corners of paths that are too short, so paths that continue each other are merged first
+const merge_paths = model => {
+    const graph = new m.PointGraph()
+    const model_arcs = new Set()
+    m.model.walk(model, {onPath: ref => {
+        if (ref.pathContext.type == 'arc') model_arcs.add(ref.pathContext)
+        for (const p of m.point.fromPathEnds(ref.pathContext)) {
+            graph.insertValueIdAtPoint(graph.insertValue(ref), p)
+        }
+    }})
+    graph.mergeNearestSinglePoints(0.005) // same tolerance as in findChains
+
+    // the earlier path in chain order absorbs the later one
+    const order = find_chains(model).flatMap(chain => chain.links.map(link => link.walkedPath.pathContext))
+    const absorbed = new Map()
+    const current = ref => absorbed.has(ref) ? current(absorbed.get(ref)) : ref
+
+    graph.forEachPoint((p, refs) => {
+        // contours touch each other (or themselves) where more than two paths meet,
+        // and merging two of those would leave the others without an endpoint to connect to
+        if (refs.length != 2) return
+        const [first, second] = refs.map(current)
+            .sort((a, b) => order.indexOf(a.pathContext) - order.indexOf(b.pathContext))
+        const paths = [first.pathContext, second.pathContext]
+        if (paths[0].type != paths[1].type) return
+        // only lines and arcs have ends to meet at
+        const merged = paths[0].type == 'line' ? merge_lines(paths, p) : merge_arcs(paths, p, model_arcs)
+        if (!merged) return
+        Object.assign(first.pathContext, merged)
+        absorbed.set(second, first)
+        model_arcs.delete(second.pathContext)
+        delete second.modelContext.paths[second.pathId]
+    })
+}
+
 const fillet_outline = (model, part_name, radius) => {
     m.model.originate(model)
-    for (const chain of m.model.findChains(model)) {
-        // simplify each chain on its own so stacked shapes keep separate chains
-        const chain_model = {paths: {}}
-        for (const [link_index, link] of chain.links.entries()) {
-            chain_model.paths[`p_${link_index}`] = link.walkedPath.pathContext
-        }
-        m.model.simplify(chain_model)
-        for (const [link_index, link] of chain.links.entries()) {
-            if (!chain_model.paths[`p_${link_index}`]) {
-                delete link.walkedPath.modelContext.paths[link.walkedPath.pathId]
-            }
-        }
-    }
-    for (const [index, chain] of m.model.findChains(model).entries()) {
+    merge_paths(model)
+    for (const [index, chain] of find_chains(model).entries()) {
         model.models[`fillet_${part_name}_${index}`] = m.chain.fillet(chain, radius)
     }
 }

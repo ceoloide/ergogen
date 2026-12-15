@@ -1,0 +1,94 @@
+points.zones.matrix:
+outlines:
+  # the triangle splits the circle where it touches it, short of the corner next to the rectangle
+  split:
+    - what: circle
+      radius: 10
+    - what: polygon
+      points:
+        - shift: [10, 0]
+        - shift: [-10, 3]
+        - shift: [0, -6]
+      operation: add
+    - what: rectangle
+      size: [20, 19]
+      adjust.shift: [10, 10.5]
+      operation: add
+      fillet: 2
+  # arcs of different circles meet where the circles cross
+  lens:
+    - what: circle
+      radius: 10
+    - what: circle
+      radius: 6
+      adjust.shift: [10, 0]
+      operation: intersect
+      fillet: 1
+  # cutting stacked copies leaves arcs that overlap each other from a shared endpoint
+  fold:
+    - what: circle
+      radius: 10
+    - what: circle
+      radius: 10
+      operation: stack
+    - what: rectangle
+      size: [30, 30]
+      adjust.shift: [10, 0]
+      operation: subtract
+      fillet: 1
+  # the triangle splits the circle in two, and the halves meet again at their far ends
+  halves:
+    - what: circle
+      radius: 10
+    - what: polygon
+      points:
+        - shift: [10, 0]
+        - shift: [-20, 0]
+        - shift: [10, -3]
+      operation: add
+      fillet: 1
+  # the triangle splits the circle at 330 degrees, which leaves arcs with angles past 360,
+  # and the notch is too short for the corner next to it to be rounded
+  notched:
+    - what: circle
+      radius: 10
+    - what: polygon
+      points:
+        - shift: [5 * sqrt(3), -5]
+        - shift: [-5 * sqrt(3), 8]
+        - shift: [0, -6]
+      operation: add
+    - what: polygon
+      points:
+        - shift: [7, 10]
+        - shift: [0, -16.7]
+        - shift: [0.3, 0]
+        - shift: [0, -3.3]
+        - shift: [4.7, 0]
+        - shift: [0, 20]
+      operation: intersect
+      fillet: 1
+  # the stacked copy of the circle runs through the point where the first triangle splits it
+  through:
+    - what: circle
+      radius: 10
+    - what: polygon
+      points:
+        - shift: [5 * sqrt(2), 5 * sqrt(2)]
+        - shift: [-3 - 5 * sqrt(2), -1 - 5 * sqrt(2)]
+        - shift: [4, -2]
+      operation: add
+    - what: circle
+      radius: 10
+      operation: stack
+    - what: polygon
+      points:
+        - shift: [-5 * sqrt(2), -5 * sqrt(2)]
+        - shift: [3 + 5 * sqrt(2), 1 + 5 * sqrt(2)]
+        - shift: [-3, 2]
+      operation: add
+    - what: rectangle
+      size: [18, 14]
+      adjust.shift: [-3, 5]
+      operation: subtract
+      fillet: 2
