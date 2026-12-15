@@ -70,8 +70,8 @@ describe('Assert', function() {
         a.is_num('triangle_sss')().should.be.false
         // the solvers don't leak into the global mathjs instance
         mathjs.evaluate.bind(this, 'triangle_sss(3, 4, 5)').should.throw('Undefined function triangle_sss')
-        // field validation keeps its generic error
-        a.sane('triangle_sss(1, 2, 3)', 'name', 'number').should.throw('Field "name" should be of type number!')
+        // field validation names the field, then the reason from the solver
+        a.sane('triangle_sss(1, 2, 3)', 'name', 'number').should.throw('Field "name" should be of type number! Sides in "triangle_sss" must form')
     })
     
     it('assert', function() {
@@ -116,6 +116,10 @@ describe('Assert', function() {
         a.is_num(true)().should.be.false
         a.is_num([1])().should.be.false
         a.is_num({})().should.be.false
+        // checking an assignment doesn't change the units
+        const units = {n: 3}
+        a.is_num('n = n + 1')(units).should.be.true
+        units.should.deep.equal({n: 3})
     })
 
     it('sane', function() {
@@ -127,6 +131,17 @@ describe('Assert', function() {
         a.sane('1', 'name', 'string')({}).should.equal('1')
         a.sane('arst', 'name', 'string')({arst: 2}).should.equal('arst')
         a.sane(1, 'name', 'string').should.throw('name')
+        // math errors are kept after the field name
+        a.sane('a + c', 'name', 'number')
+            .bind(this, {a: 5}).should.throw('Field "name" should be of type number! Undefined symbol c')
+        // math is evaluated only once
+        let calls = 0
+        a.sane('count()', 'name', 'number')({count: () => ++calls}).should.equal(1)
+        calls.should.equal(1)
+        // assignments don't change the units
+        const units = {n: 3}
+        a.sane('n = n + 1', 'name', 'number')(units).should.equal(4)
+        units.should.deep.equal({n: 3})
     })
 
     it('unexpected', function() {
@@ -153,7 +168,15 @@ describe('Assert', function() {
         a.arr([undefined, 'val'], 'name', 2, 'string', 'def')().should.deep.equal(['def', 'val'])
         // mathnums are supported
         a.arr(['1 + 2'], 'name', 0, 'number', '')().should.deep.equal([3])
-        a.arr(['arst'], 'name', 0, 'number', '').should.throw('numbers')
+        a.arr(['arst'], 'name', 0, 'number', '').should.throw('Field "name" should contain numbers! Undefined symbol arst')
+        // each element is evaluated only once
+        let calls = 0
+        a.arr(['count()', 'count()'], 'name', 2, 'number', 0)({count: () => ++calls}).should.deep.equal([1, 2])
+        calls.should.equal(2)
+        // assignments don't change the units or the other elements
+        const units = {n: 3}
+        a.arr(['n = n + 1', 'n'], 'name', 2, 'number', 0)(units).should.deep.equal([4, 3])
+        units.should.deep.equal({n: 3})
         // while strings stay strings
         a.strarr(['1', 'e', 'pi'], 'name').should.deep.equal(['1', 'e', 'pi'])
         a.strarr.bind(this, [1], 'name').should.throw('strings')

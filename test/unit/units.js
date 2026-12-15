@@ -129,6 +129,37 @@ describe('Units', function() {
         u.parse({units: null, variables: null}).u.should.equal(19)
     })
 
+    it('math errors', function() {
+        // the reason for a failed expression follows the dotted field name
+        for (const section of ['units', 'variables']) {
+            const fails = (val, reason) => u.parse.bind(this, {
+                [section]: {a: 5, b: val}
+            }).should.throw(`Field "${section}.b" should be of type number! ${reason}`)
+            fails('a + c', 'Undefined symbol c')
+            fails('a +', 'Unexpected end of expression')
+            fails('triangle_sss(1, 2, 3)', 'Sides in "triangle_sss" must form')
+        }
+    })
+
+    it('assignments', function() {
+        for (const section of ['units', 'variables']) {
+            // an assignment only sets the entry it's written in
+            const counter = u.parse({[section]: {n: 3, x: 'n = n + 1', y: 'n'}})
+            counter.n.should.equal(3)
+            counter.x.should.equal(4)
+            counter.y.should.equal(3)
+            // so it can't redefine a constant either
+            const constant = u.parse({[section]: {x: 'pi = 4', y: '2 * pi'}})
+            constant.x.should.equal(4)
+            constant.y.should.be.closeTo(2 * Math.PI, 1e-12)
+            constant.should.not.have.property('pi')
+            // or define a name for later entries
+            u.parse.bind(this, {
+                [section]: {x: 'tmp = 4', y: '2 * tmp'}
+            }).should.throw(`Field "${section}.y" should be of type number! Undefined symbol tmp`)
+        }
+    })
+
     it('mathjs constants', function() {
         const constants = [
             'e', 'E', 'pi', 'PI', 'phi', 'tau', 'i',
