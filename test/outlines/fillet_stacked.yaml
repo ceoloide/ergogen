@@ -1,0 +1,50 @@
+points.zones.matrix:
+  columns.c0.key.stagger: -1
+  rows.r0:
+outlines:
+  # the circle is cut where it crosses the stacked shapes, so four paths meet there
+  circle:
+    - what: rectangle
+      where: /c0/
+      size: [11, 20]
+    - what: rectangle
+      where: true
+      size: [20, 12]
+      operation: stack
+      expand: 1
+    - what: circle
+      where: true
+      radius: 5
+      operation: add
+      fillet: 0.5
+  # the last rectangle shares its edges with both of the stacked ones
+  notch:
+    - what: rectangle
+      size: 10
+    - what: rectangle
+      size: 10
+      adjust.shift: [5, 5]
+      operation: stack
+    - what: rectangle
+      size: 10
+      adjust.shift: [5, 0]
+      operation: subtract
+      fillet: 1
+  # cutting stacked copies leaves lines that overlap each other from a shared endpoint
+  fold:
+    - &triangle
+      what: polygon
+      points:
+        - shift: [-5, -5]
+        - shift: [15, 5]
+        - shift: [-5, 15]
+    - <<: *triangle
+      operation: stack
+    - what: rectangle
+      size: [10, 20]
+      adjust.shift: [0, 10]
+    - what: rectangle
+      size: [20, 30]
+      adjust.shift: [-5, 5]
+      operation: subtract
+      fillet: 1
