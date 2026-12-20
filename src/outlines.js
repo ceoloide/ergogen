@@ -433,6 +433,8 @@ const merge_paths = model => {
     })
 }
 
+// TODO: return to m.model.outline once makerjs honors farPoint during unions and contour selection
+// https://github.com/microsoft/maker.js/issues/681 and https://github.com/ergogen/ergogen/issues/202
 // makerjs outline, except that every inside test casts its ray towards our own far point
 const expand_outline = (model, distance, joints, inside) => {
     // makerjs deletes the far point after the first union of the expanded paths and lets the others pick their own,
