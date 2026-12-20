@@ -1,0 +1,59 @@
+# expanding by the radius of a rounded corner puts corners of the expanded paths right on the center of that corner
+points:
+  zones:
+    matrix:
+      columns.c0.key.stagger: -1
+      rows:
+        r0:
+        r1:
+outlines:
+  # the top corners are rounded by the fillet
+  filleted:
+    - what: rectangle
+      size: [10, 2]
+      adjust.shift: [0, 9]
+    - what: rectangle
+      size: [10, 1]
+      adjust.shift: [0, 7.5]
+      fillet: 2
+  grown:
+    - what: outline
+      name: filleted
+      expand: 2
+  # the top of the circle is a rounded corner, too
+  tombstone:
+    - what: circle
+      radius: 2
+    - what: rectangle
+      size: [4, 6]
+      adjust.shift: [0, -3]
+  grown_tombstone:
+    - what: outline
+      name: tombstone
+      expand: 2
+  intersected:
+    - what: rectangle
+      where: true
+      size: [19, 19]
+      adjust.shift: [4, -3]
+    - what: polygon
+      where: true
+      points:
+        - shift: [-8, -6]
+        - shift: [16, 2]
+        - shift: [-4, 12]
+      operation: add
+      fillet: 0.5
+    - what: rectangle
+      where: true
+      size: [11, 22]
+      operation: intersect
+      fillet: 2
+  # every corner of the expansion is already round, so the fillet leaves it as it is
+  grown_intersected:
+    - what: outline
+      name: intersected
+      expand: 2
+      fillet: 1
+cases:
+  plate: [grown]

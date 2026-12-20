@@ -433,6 +433,26 @@ const merge_paths = model => {
     })
 }
 
+// makerjs outline, except that every inside test casts its ray towards our own far point
+const expand_outline = (model, distance, joints, inside) => {
+    // makerjs deletes the far point after the first union of the expanded paths and lets the others pick their own,
+    // whose rays can run right through a corner (like the center of a fillet as big as the expansion) and miscount whole sides,
+    // so these options keep ours instead
+    const options = new Proxy({farPoint: u.farPoint}, {
+        deleteProperty: (target, key) => key == 'farPoint' || delete target[key]
+    })
+    const expanded = m.model.expandPaths(model, distance, joints, options)
+    // makerjs also picks its own far point to tell which contours of the expansion lie inside the original
+    // (an original without closed contours has no inside, so only growing keeps anything)
+    const closed = {models: {...find_chains(model).filter(chain => chain.endless).map(chain => m.chain.toNewModel(chain))}}
+    const kept = find_chains(expanded).filter(chain => chain.endless).filter(chain => {
+        const {pathContext, offset} = chain.links[0].walkedPath
+        const sample = m.point.add(m.point.middle(pathContext), offset)
+        return m.measure.isPointInsideModel(sample, closed, {farPoint: u.farPoint}) == inside
+    })
+    return {models: {...kept.map(chain => m.chain.toNewModel(chain))}}
+}
+
 const fillet_outline = (model, part_name, radius) => {
     m.model.originate(model)
     merge_paths(model)
@@ -519,9 +539,7 @@ exports.parse = (config, points, units) => {
             }
     
             if (expand) {
-                outlines[outline_name] = m.model.outline(
-                    outlines[outline_name], Math.abs(expand), joints, (expand < 0), {farPoint: u.farPoint}
-                )
+                outlines[outline_name] = expand_outline(outlines[outline_name], Math.abs(expand), joints, (expand < 0))
             }
 
             if (fillet) {
