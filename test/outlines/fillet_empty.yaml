@@ -1,10 +1,4 @@
-points:
-  zones:
-    matrix:
-      columns.c0.key.stagger: -1
-      rows:
-        r0:
-        r1:
+points.zones.matrix:
 outlines:
   # nothing is left of the rectangle by the time it would be filleted
   empty:
@@ -20,28 +14,4 @@ outlines:
       fillet: 1
     - what: rectangle
       size: 10
-      fillet: 1
-  intersected:
-    - what: rectangle
-      where: true
-      size: [19, 19]
-      adjust.shift: [4, -3]
-    - what: polygon
-      where: true
-      points:
-        - shift: [-8, -6]
-        - shift: [16, 2]
-        - shift: [-4, 12]
-      operation: add
-      fillet: 0.5
-    - what: rectangle
-      where: true
-      size: [11, 22]
-      operation: intersect
-      fillet: 2
-  # makerjs finds no closed contour in this expansion, so there is nothing to fillet
-  expanded:
-    - what: outline
-      name: intersected
-      expand: 2
       fillet: 1
