@@ -150,11 +150,122 @@ describe('Utils', function() {
         u.union(a, b).should.deep.equal(m.model.combine(a, b, false, true, false, true, {farPoint}))
         u.subtract(a, b).should.deep.equal(m.model.combine(a, b, false, true, true, false, {farPoint}))
         u.intersect(a, b).should.deep.equal(m.model.combine(a, b, true, false, true, false, {farPoint}))
-        u.stack(a, b).should.deep.equal({
-            models: {
-                a, b
-            }
+        u.union.should.equal(u.add)
+        // the booleans above emptied both rectangles, so nothing is left to stack
+        u.stack(a, b).should.deep.equal({models: {}})
+        // while fresh ones are kept as layers
+        const c = u.rect(2, 2, [0, 0])
+        const d = u.rect(2, 2, [1, 0])
+        u.stack(c, d).should.deep.equal({models: {0: c, 1: d}, stacked: true})
+    })
+
+    // the extents of a model as [left, bottom, right, top]
+    const extents = model => {
+        const {low, high} = m.measure.modelExtents(model)
+        return [...low, ...high].map(val => m.round(val) + 0)
+    }
+
+    // no loose paths, and every chain ends where it starts
+    const closed = model => {
+        let res = false
+        m.model.findChains(model, (chains, loose) => {
+            res = !loose.length && chains.every(chain => chain.endless)
         })
+        return res
+    }
+
+    it('stack', function() {
+        const a = u.rect(2, 2)
+        const b = u.rect(2, 2, [5, 0])
+        const c = u.rect(2, 2, [10, 0])
+        // the layers of both sides are kept in order
+        const stacked = u.stack(u.stack(a, b), c)
+        stacked.should.deep.equal({models: {0: a, 1: b, 2: c}, stacked: true})
+        // and reading them changes nothing
+        const copy = u.deepcopy(stacked)
+        u.layers(stacked).should.deep.equal([a, b, c])
+        stacked.should.deep.equal(copy)
+        // any other model is a single layer, which needs no mark
+        u.layers(a).should.deep.equal([a])
+        u.stack({models: {}}, a).should.deep.equal({models: {0: a}})
+    })
+
+    it('placed stack', function() {
+        // once placed, A covers 14,-2 to 24,8 and B covers 14,8 to 24,18
+        const placed = () => m.model.moveRelative(u.stack(u.rect(10, 10, [-5, -5]), u.rect(10, 10, [-5, 5])), [19, 3])
+        // and C crosses the right edge of B only
+        const c = () => u.rect(4, 4, [22, 11])
+        const a_extents = [14, -2, 24, 8]
+        const b_extents = [14, 8, 24, 18]
+        // the position moves into each layer
+        const stacked = u.stack({models: {}}, placed())
+        u.layers(stacked).map(extents).should.deep.equal([a_extents, b_extents])
+        // so the layers scale along
+        extents(m.model.scale(stacked, 2)).should.deep.equal([28, -4, 48, 36])
+        // cutting one layer leaves the other, and makes one closed layer of what was cut
+        const subtracted = u.subtract(placed(), c())
+        u.layers(subtracted).map(extents).should.deep.equal([a_extents, b_extents])
+        u.layers(subtracted).every(closed).should.be.true
+        const added = u.add(c(), placed())
+        u.layers(added).map(extents).should.deep.equal([[14, 8, 26, 18], a_extents])
+        u.layers(added).every(closed).should.be.true
+    })
+
+    it('stacked booleans', function() {
+        const pair = () => u.stack(u.rect(10, 10), u.rect(10, 10, [20, 0]))
+        // a far shape keeps every layer
+        const far = u.add(pair(), u.rect(4, 4, [50, 0]))
+        u.layers(far).map(extents).should.deep.equal([[0, 0, 10, 10], [20, 0, 30, 10], [50, 0, 54, 4]])
+        // a shape cutting one layer leaves the other, and one model for what it cut
+        const notched = u.subtract(pair(), u.rect(4, 4, [28, 3]))
+        const [first, cut] = u.layers(notched)
+        extents(first).should.deep.equal([0, 0, 10, 10])
+        Object.values(cut.models).map(extents).should.deep.equal([[20, 0, 30, 10], [28, 3, 30, 7]])
+        closed(cut).should.be.true
+        // cutting every layer leaves a single one, without a mark
+        const crossed = u.intersect(pair(), u.rect(40, 4, [-5, 3]))
+        should.equal(crossed.stacked, undefined)
+        u.layers(crossed).map(extents).should.deep.equal([[0, 3, 30, 7]])
+        closed(crossed).should.be.true
+        // a deleted layer does not move the others
+        const squares = u.stack(u.stack(u.rect(4, 4), u.rect(4, 4, [10, 0])), u.rect(4, 4, [0, 10]))
+        const deleted = u.subtract(squares, u.rect(7, 13, [-2, -1]))
+        u.layers(deleted).map(extents).should.deep.equal([[10, 0, 14, 4], [0, 12, 4, 14]])
+        u.layers(deleted).every(closed).should.be.true
+    })
+
+    it('contours', function() {
+        // the number of contours in each layer
+        const counts = model => u.contours(model).map(layer => Object.keys(layer.models).length)
+        // a contour drawn again counts once, next to others in its layer
+        counts(u.stack(u.add(u.rect(10, 10), u.rect(10, 10, [19, 0])), u.rect(10, 10))).should.deep.equal([2])
+        // and as a hole
+        counts(u.stack(u.subtract(u.rect(20, 20), u.rect(6, 6, [7, 7])), u.rect(6, 6, [7, 7]))).should.deep.equal([2])
+        // whatever the direction of its lines and where it starts
+        const square = u.poly([[0, 0], [10, 0], [10, 10], [0, 10]])
+        counts(u.stack(square, u.poly([[10, 10], [10, 0], [0, 0], [0, 10]]))).should.deep.equal([1])
+        // radii that differ by a rounding error are the same
+        counts(u.stack(u.circle([0, 0], 3), u.circle([0, 0], (0.1 + 0.2) * 10))).should.deep.equal([1])
+        // and so are a full arc and a circle
+        counts(u.stack(u.circle([0, 0], 3), {paths: {arc: new m.paths.Arc([0, 0], 3, 90, 450)}})).should.deep.equal([1])
+        // shapes sharing an edge stay two
+        counts(u.stack(u.rect(10, 10), u.rect(10, 10, [0, 10]))).should.deep.equal([1, 1])
+        // a line drawn there and back has no inside
+        u.contours(u.poly([[0, 0], [10, 0]])).should.deep.equal([])
+        // a placed stack has the same contours before and after its position moves into its layers
+        const placed = m.model.moveRelative(u.stack(u.rect(10, 10, [-5, -5]), u.rect(10, 10, [-5, 5])), [19, 3])
+        const before = u.contours(placed)
+        before.map(extents).should.deep.equal([[14, -2, 24, 8], [14, 8, 24, 18]])
+        u.stack({models: {}}, placed)
+        u.contours(placed).should.deep.equal(before)
+    })
+
+    it('inside', function() {
+        // an odd number of layers contain the point
+        const contours = u.contours(u.stack(u.rect(10, 10), u.rect(4, 4, [3, 3])))
+        u.inside([1, 1], contours).should.be.true
+        u.inside([5, 5], contours).should.be.false
+        u.inside([20, 5], contours).should.be.false
     })
 
     it('semver', function() {

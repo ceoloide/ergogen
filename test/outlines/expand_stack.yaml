@@ -1,0 +1,227 @@
+# stacked parts keep their own contours, also where they share an edge, so expanding treats each as a boundary
+points.zones.matrix:
+  columns:
+    c0:
+    c1:
+  rows.r0:
+outlines:
+  # the second square shares part of its bottom edge with the top of the first
+  pair:
+    - &square
+      what: rectangle
+      size: 10
+      corner: 2
+    - <<: *square
+      operation: stack
+      adjust.shift: [1, 10]
+  pair_in:
+    - {name: pair, expand: -1}
+  pair_out:
+    - {name: pair, expand: 1}
+  pair_inline:
+    - *square
+    - <<: *square
+      operation: stack
+      adjust.shift: [1, 10]
+      expand: -1
+  pair_in2:
+    - {name: pair, expand: -2}
+  pair_out2:
+    - {name: pair, expand: 2}
+  # a stack placed several times, turned, or next to shapes that do not cut it
+  pairs:
+    - {name: pair, where: true}
+  pairs_in:
+    - {name: pairs, expand: -1}
+  pairs_out:
+    - {name: pairs, expand: 1}
+  pair_origin:
+    - {name: pair, origin: {shift: [1, 10], rotate: 90}}
+  pair_origin_in:
+    - {name: pair_origin, expand: -1}
+  pair_origin_out:
+    - {name: pair_origin, expand: 1}
+  pair_box:
+    - {name: pair}
+    - what: rectangle
+      size: 4
+      adjust.shift: [20, 0]
+  pair_box_in:
+    - {name: pair_box, expand: -1}
+  pair_box_out:
+    - {name: pair_box, expand: 1}
+  # stacked contours inside another one are holes
+  plate_pair:
+    - what: rectangle
+      size: 40
+      adjust.shift: [0, 5]
+    - {name: pair, operation: subtract}
+  plate_pair_in:
+    - {name: plate_pair, expand: -1}
+  plate_pair_out:
+    - {name: plate_pair, expand: 1}
+  # neighbours on every side of the center square
+  cross:
+    - *square
+    - <<: *square
+      operation: stack
+      adjust.shift: [10, 1]
+    - <<: *square
+      operation: stack
+      adjust.shift: [-10, 1]
+    - <<: *square
+      operation: stack
+      adjust.shift: [1, 10]
+    - <<: *square
+      operation: stack
+      adjust.shift: [1, -10]
+  cross_in:
+    - {name: cross, expand: -1}
+  cross_out:
+    - {name: cross, expand: 1}
+  # sharp squares sharing whole edges and a corner in the middle
+  grid:
+    - &sharp
+      what: rectangle
+      size: 10
+    - <<: *sharp
+      operation: stack
+      adjust.shift: [10, 10]
+    - <<: *sharp
+      operation: stack
+      adjust.shift: [10, 0]
+    - <<: *sharp
+      operation: stack
+      adjust.shift: [0, 10]
+  grid_in:
+    - {name: grid, expand: -1}
+  grid_out:
+    - {name: grid, expand: 1}
+  grid_pointy:
+    - {name: grid, expand: 1, joints: 1}
+  grid_beveled:
+    - {name: grid, expand: 1, joints: 2}
+  # a contour drawn twice counts once
+  twice:
+    - *square
+    - <<: *square
+      operation: stack
+  twice_in:
+    - {name: twice, expand: -1}
+  twice_out:
+    - {name: twice, expand: 1}
+  keys_twice:
+    - <<: *sharp
+      where: true
+    - <<: *sharp
+      where: /c0/
+      operation: stack
+  keys_twice_in:
+    - {name: keys_twice, expand: -1}
+  keys_twice_out:
+    - {name: keys_twice, expand: 1}
+  hole_twice:
+    - what: rectangle
+      size: 20
+    - what: rectangle
+      size: 6
+      operation: subtract
+    - what: rectangle
+      size: 6
+      operation: stack
+  hole_twice_in:
+    - {name: hole_twice, expand: -1}
+  hole_twice_out:
+    - {name: hole_twice, expand: 1}
+  # radii that differ by a rounding error
+  drift:
+    - what: circle
+      radius: 0.3 * 10
+    - what: circle
+      radius: (0.1 + 0.2) * 10
+      operation: stack
+  drift_in:
+    - {name: drift, expand: -1}
+  drift_out:
+    - {name: drift, expand: 1}
+  # stacks without shared edges
+  hole:
+    - *sharp
+    - what: rectangle
+      size: 4
+      operation: stack
+  hole_in:
+    - {name: hole, expand: -1}
+  hole_out:
+    - {name: hole, expand: 1}
+  crossing:
+    - *sharp
+    - <<: *sharp
+      operation: stack
+      adjust.shift: [5, 5]
+  crossing_in:
+    - {name: crossing, expand: -1}
+  crossing_out:
+    - {name: crossing, expand: 1}
+  # the bind cuts both of the stacked squares
+  crossing_bound:
+    - {name: crossing, origin: {shift: [2, 1]}, where: true, bound: true}
+  # a fillet makes one shape of the stack
+  filleted:
+    - *sharp
+    - <<: *sharp
+      operation: stack
+      adjust.shift: [20, 0]
+      fillet: 2
+  filleted_in:
+    - {name: filleted, expand: -1}
+  filleted_out:
+    - {name: filleted, expand: 1}
+  # added squares are one shape, with a neck where they meet
+  joined:
+    - *square
+    - <<: *square
+      adjust.shift: [1, 10]
+  joined_in:
+    - {name: joined, expand: -1}
+  joined_out:
+    - {name: joined, expand: 1}
+  # a line has no inside, so expanding gives its band either way
+  line:
+    - what: path
+      segments:
+        - type: line
+          points: [{}, {shift: [10, 0]}]
+  line_in:
+    - {name: line, expand: -1}
+  line_out:
+    - {name: line, expand: 1}
+  line_inline_in:
+    - what: path
+      segments:
+        - type: line
+          points: [{}, {shift: [10, 0]}]
+      expand: -1
+  line_inline_out:
+    - what: path
+      segments:
+        - type: line
+          points: [{}, {shift: [10, 0]}]
+      expand: 1
+  two_point_in:
+    - what: polygon
+      points: [{}, {shift: [10, 0]}]
+      expand: -1
+  two_point_out:
+    - what: polygon
+      points: [{}, {shift: [10, 0]}]
+      expand: 1
+  # an outline shrunk to nothing stays empty
+  gone:
+    - <<: *square
+      expand: -6
+  gone_in:
+    - {name: gone, expand: -1}
+cases:
+  pair_plate: [pair_in]
+  line_plate: [line_in]

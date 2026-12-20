@@ -847,6 +847,97 @@ describe('Interface', function() {
         await run({bad: ['big', '-open']}).should.be.rejected
     })
 
+    it('expanded stacks', async function() {
+        // squares of size 10 centered on the given points, with corners of radius r
+        const configs = {}
+        for (let s = -3; s <= 3; s++) {
+            for (const [side, center] of Object.entries({right: [10, s], left: [-10, s], top: [s, 10], bottom: [s, -10]})) {
+                configs[`pair_${side}_${s + 3}`] = {r: 2, centers: [[0, 0], center]}
+            }
+        }
+        // the sharp 2x2 grid, stacked in every order
+        const orders = list => list.length ? list.flatMap((item, i) => {
+            return orders([...list.slice(0, i), ...list.slice(i + 1)]).map(rest => [item, ...rest])
+        }) : [[]]
+        for (const [i, centers] of orders([[0, 0], [10, 0], [0, 10], [10, 10]]).entries()) {
+            configs[`grid_${i}`] = {r: 0, centers}
+        }
+        const expansions = {in: -1, out: 1}
+        const outlines = {}
+        for (const [name, {r, centers}] of Object.entries(configs)) {
+            const parts = centers.map((shift, i) => {
+                return {what: 'rectangle', size: 10, corner: r, adjust: {shift}, operation: i ? 'stack' : 'add'}
+            })
+            outlines[name] = parts
+            for (const [suffix, expand] of Object.entries(expansions)) {
+                outlines[`${name}_${suffix}`] = [{name, expand}]
+                outlines[`${name}_inline_${suffix}`] = [...parts.slice(0, -1), {...parts[parts.length - 1], expand}]
+            }
+        }
+        const results = await ergogen.process({'points.zones.matrix': {}, outlines}, {debug: true})
+
+        // signed distance to a square, negative inside
+        const distance = (p, center, r) => {
+            const q = [0, 1].map(i => Math.abs(p[i] - center[i]) - (5 - r))
+            return Math.hypot(Math.max(q[0], 0), Math.max(q[1], 0)) + Math.min(Math.max(q[0], q[1]), 0) - r
+        }
+        // every path as straight segments, with arcs split into chords that stay well within the skipped band
+        const segments = model => {
+            const res = []
+            m.model.walk(model, {onPath: ({pathContext: path, offset}) => {
+                if (path.type == 'line') {
+                    res.push([m.point.add(path.origin, offset), m.point.add(path.end, offset)])
+                    return
+                }
+                const center = m.point.add(path.origin, offset)
+                const start = path.type == 'circle' ? 0 : path.startAngle
+                const span = path.type == 'circle' ? 360 : m.angle.ofArcSpan(path)
+                const steps = Math.ceil(span / 5)
+                const points = [...Array(steps + 1).keys()].map(step => {
+                    const angle = (start + span * step / steps) * Math.PI / 180
+                    return [center[0] + path.radius * Math.cos(angle), center[1] + path.radius * Math.sin(angle)]
+                })
+                for (let step = 0; step < steps; step++) res.push([points[step], points[step + 1]])
+            }})
+            return res
+        }
+        // inside an odd number of contours, where a ray towards +x crosses an odd number of segments
+        const inside = (p, segs) => {
+            let res = false
+            for (const [a, b] of segs) {
+                if ((a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])) res = !res
+            }
+            return res
+        }
+
+        const mismatches = []
+        let checked = 0
+        for (const [name, {r, centers}] of Object.entries(configs)) {
+            const xs = centers.map(c => c[0])
+            const ys = centers.map(c => c[1])
+            for (const [suffix, expand] of Object.entries(expansions)) {
+                const results_segments = [`${name}_${suffix}`, `${name}_inline_${suffix}`]
+                    .map(result => [result, segments(results.outlines[result].yaml)])
+                for (let i = Math.floor((Math.min(...xs) - 7) / 0.41); i * 0.41 <= Math.max(...xs) + 7; i++) {
+                    for (let j = Math.floor((Math.min(...ys) - 7) / 0.41); j * 0.41 <= Math.max(...ys) + 7; j++) {
+                        // off the whole and half coordinates of every corner, where rays would run through them
+                        const p = [i * 0.41 + 0.007, j * 0.41 + 0.013]
+                        const distances = centers.map(center => distance(p, center, r))
+                        // too close to the boundary to tell
+                        if (distances.some(d => Math.abs(d - expand) < 0.03)) continue
+                        const expected = Math.min(...distances) <= expand
+                        for (const [result, segs] of results_segments) {
+                            checked++
+                            if (inside(p, segs) != expected) mismatches.push(`${result} at ${p}`)
+                        }
+                    }
+                }
+            }
+        }
+        checked.should.be.above(500000)
+        mismatches.should.deep.equal([])
+    })
+
     it('svg', async function() {
         const result_svg = await ergogen.process(medium, {svg: true})
         result_svg.should.have.nested.property('outlines.export.svg')
