@@ -22,10 +22,13 @@ const binding = (base, bbox, point, units) => {
     const bd = Math.min(bbox.low[1], 0) - Math.max(bind[2], 0)
     const bl = Math.min(bbox.low[0], 0) - Math.max(bind[3], 0)
 
-    if (bind[0] || bind[1]) base = u.union(base, u.rect(br, bt))
-    if (bind[1] || bind[2]) base = u.union(base, u.rect(br, -bd, [0, bd]))
-    if (bind[2] || bind[3]) base = u.union(base, u.rect(-bl, -bd, [bl, bd]))
-    if (bind[3] || bind[0]) base = u.union(base, u.rect(-bl, bt, [bl, 0]))
+    // a rectangle no wider or taller than 0.005 (as where the shape ends at the key on a side without a bind)
+    // has its long sides as close as a line drawn there and back, which bounds nothing, so it is left out
+    const join = (w, h, origin) => w > 0.005 && h > 0.005 ? u.union(base, u.rect(w, h, origin)) : base
+    if (bind[0] || bind[1]) base = join(br, bt)
+    if (bind[1] || bind[2]) base = join(br, -bd, [0, bd])
+    if (bind[2] || bind[3]) base = join(-bl, -bd, [bl, bd])
+    if (bind[3] || bind[0]) base = join(-bl, bt, [bl, 0])
 
     return base
 }
@@ -557,14 +560,16 @@ exports.parse = (config, points, units) => {
 
         // final adjustments
         const outline = m.model.originate(outlines[outline_name])
-        // the drawing has each stretch of line once, even where stacked layers share it...
-        if (outline.stacked) {
+        // simplifying merges a stretch drawn there and back into a single line, so the layers that draw one stay as drawn
+        const flat = u.layers(outline).filter(layer => !u.retraced(layer))
+        // the drawing has each stretch of line once, even where stacked layers share it or a layer runs back over itself...
+        if (outline.stacked || !flat.length) {
             const drawing = u.deepcopy(outline)
             delete drawing.stacked
             drawings[outline_name] = m.model.simplify(drawing)
         } else drawings[outline_name] = outline
-        // ...while simplifying each layer on its own keeps their contours for later parts
-        for (const layer of u.layers(outline)) m.model.simplify(layer)
+        // ...while simplifying each other layer on its own keeps their contours for later parts
+        for (const layer of flat) m.model.simplify(layer)
 
     }
 
