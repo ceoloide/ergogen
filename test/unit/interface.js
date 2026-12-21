@@ -848,11 +848,16 @@ describe('Interface', function() {
     })
 
     it('expanded stacks', async function() {
-        // squares of size 10 centered on the given points, with corners of radius r
+        // squares as their center, size and corner radius, the parts that draw them,
+        // and whether the last part also expands in place
         const configs = {}
+        const stacked = squares => squares.map(([shift, size, corner], i) => {
+            return {what: 'rectangle', size, corner, adjust: {shift}, operation: i ? 'stack' : 'add'}
+        })
         for (let s = -3; s <= 3; s++) {
             for (const [side, center] of Object.entries({right: [10, s], left: [-10, s], top: [s, 10], bottom: [s, -10]})) {
-                configs[`pair_${side}_${s + 3}`] = {r: 2, centers: [[0, 0], center]}
+                const squares = [[[0, 0], 10, 2], [center, 10, 2]]
+                configs[`pair_${side}_${s + 3}`] = {squares, parts: stacked(squares), inline: true}
             }
         }
         // the sharp 2x2 grid, stacked in every order
@@ -860,25 +865,41 @@ describe('Interface', function() {
             return orders([...list.slice(0, i), ...list.slice(i + 1)]).map(rest => [item, ...rest])
         }) : [[]]
         for (const [i, centers] of orders([[0, 0], [10, 0], [0, 10], [10, 10]]).entries()) {
-            configs[`grid_${i}`] = {r: 0, centers}
+            const squares = centers.map(center => [center, 10, 0])
+            configs[`grid_${i}`] = {squares, parts: stacked(squares), inline: true}
+        }
+        // stacks referenced next to other shapes at 24 positions on a ring of radius 25 around their middle,
+        // where some rays from those shapes run along an edge that stacked squares share
+        for (let angle = 0; angle < 360; angle += 15) {
+            const ring = ([x, y]) => [x + 25 * Math.cos(angle * Math.PI / 180), y + 25 * Math.sin(angle * Math.PI / 180)]
+            // a box added after or before the grid
+            const box = {what: 'rectangle', size: 4, adjust: {shift: ring([5, 5])}}
+            const squares = [...configs.grid_0.squares, [box.adjust.shift, 4, 0]]
+            configs[`grid_box_after_${angle}`] = {squares, parts: [{name: 'grid_0'}, box]}
+            configs[`grid_box_before_${angle}`] = {squares, parts: [box, {name: 'grid_0'}]}
+            // the pair with its second square at [1, 10] placed again, wherever its extents (11 by 20) stay apart
+            const shift = ring([0.5, 5])
+            if (Math.abs(shift[0]) <= 11 && Math.abs(shift[1]) <= 20) continue
+            const pair = configs.pair_top_4.squares
+            configs[`pairs_${angle}`] = {
+                squares: [...pair, ...pair.map(([center, ...rest]) => [m.point.add(center, shift), ...rest])],
+                parts: [{name: 'pair_top_4'}, {name: 'pair_top_4', adjust: {shift}}]
+            }
         }
         const expansions = {in: -1, out: 1}
         const outlines = {}
-        for (const [name, {r, centers}] of Object.entries(configs)) {
-            const parts = centers.map((shift, i) => {
-                return {what: 'rectangle', size: 10, corner: r, adjust: {shift}, operation: i ? 'stack' : 'add'}
-            })
+        for (const [name, {parts, inline}] of Object.entries(configs)) {
             outlines[name] = parts
             for (const [suffix, expand] of Object.entries(expansions)) {
                 outlines[`${name}_${suffix}`] = [{name, expand}]
-                outlines[`${name}_inline_${suffix}`] = [...parts.slice(0, -1), {...parts[parts.length - 1], expand}]
+                if (inline) outlines[`${name}_inline_${suffix}`] = [...parts.slice(0, -1), {...parts[parts.length - 1], expand}]
             }
         }
         const results = await ergogen.process({'points.zones.matrix': {}, outlines}, {debug: true})
 
         // signed distance to a square, negative inside
-        const distance = (p, center, r) => {
-            const q = [0, 1].map(i => Math.abs(p[i] - center[i]) - (5 - r))
+        const distance = (p, [center, size, r]) => {
+            const q = [0, 1].map(i => Math.abs(p[i] - center[i]) - (size / 2 - r))
             return Math.hypot(Math.max(q[0], 0), Math.max(q[1], 0)) + Math.min(Math.max(q[0], q[1]), 0) - r
         }
         // every path as straight segments, with arcs split into chords that stay well within the skipped band
@@ -912,17 +933,17 @@ describe('Interface', function() {
 
         const mismatches = []
         let checked = 0
-        for (const [name, {r, centers}] of Object.entries(configs)) {
-            const xs = centers.map(c => c[0])
-            const ys = centers.map(c => c[1])
+        for (const [name, {squares, inline}] of Object.entries(configs)) {
+            const xs = squares.map(([c]) => c[0])
+            const ys = squares.map(([c]) => c[1])
             for (const [suffix, expand] of Object.entries(expansions)) {
-                const results_segments = [`${name}_${suffix}`, `${name}_inline_${suffix}`]
+                const results_segments = [`${name}_${suffix}`, ...(inline ? [`${name}_inline_${suffix}`] : [])]
                     .map(result => [result, segments(results.outlines[result].yaml)])
                 for (let i = Math.floor((Math.min(...xs) - 7) / 0.41); i * 0.41 <= Math.max(...xs) + 7; i++) {
                     for (let j = Math.floor((Math.min(...ys) - 7) / 0.41); j * 0.41 <= Math.max(...ys) + 7; j++) {
                         // off the whole and half coordinates of every corner, where rays would run through them
                         const p = [i * 0.41 + 0.007, j * 0.41 + 0.013]
-                        const distances = centers.map(center => distance(p, center, r))
+                        const distances = squares.map(square => distance(p, square))
                         // too close to the boundary to tell
                         if (distances.some(d => Math.abs(d - expand) < 0.03)) continue
                         const expected = Math.min(...distances) <= expand

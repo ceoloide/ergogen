@@ -117,7 +117,18 @@ const combine = (a, b, ...flags) => {
     settle(b)
     const list = [...layers(a), ...layers(b)]
     const was_closed = list.map(closed)
-    m.model.combine(a, b, ...flags, {farPoint})
+    // makerjs keeps or drops each segment by casting a single ray into the other side, which counts an edge
+    // that stacked layers share only once, so while it runs a stacked side is judged layer by layer instead
+    const sides = new Map([a, b].filter(side => side.stacked).map(side => [side, contours(side)]))
+    const original = m.measure.isPointInsideModel
+    m.measure.isPointInsideModel = (point, model, options) => {
+        return sides.has(model) ? inside(point, sides.get(model)) : original(point, model, options)
+    }
+    try {
+        m.model.combine(a, b, ...flags, {farPoint})
+    } finally {
+        m.measure.isPointInsideModel = original
+    }
     const cut = {models: {}}
     const res = []
     for (const [index, layer] of list.entries()) {
@@ -169,7 +180,7 @@ const same_contour = (a, b) => {
 
 // the closed contours of each layer, as one model per layer, leaving out the contours an earlier layer already drew
 // (simplified as a later reference would see them, so a line drawn there and back has no inside)
-exports.contours = model => {
+const contours = exports.contours = model => {
     const res = []
     const drawn = []
     for (const layer of layers(m.model.originate(deepcopy(model)))) {
@@ -183,7 +194,7 @@ exports.contours = model => {
 }
 
 // a point is inside where an odd number of layers contain it
-exports.inside = (point, contours) => {
+const inside = exports.inside = (point, contours) => {
     return contours.filter(contour => m.measure.isPointInsideModel(point, contour, {farPoint})).length % 2 == 1
 }
 
