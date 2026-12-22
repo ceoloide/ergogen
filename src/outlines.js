@@ -444,18 +444,22 @@ const expand_outline = (model, distance, joints, inside) => {
         deleteProperty: (target, key) => key == 'farPoint' || delete target[key]
     })
     const expanded = m.model.expandPaths(model, distance, joints, options)
-    // makerjs also picks its own far point to tell which contours of the expansion lie inside the original
-    // (an original without closed contours has no inside, so only growing keeps anything)
-    const closed = {models: {...find_chains(model).filter(chain => chain.endless).map(chain => m.chain.toNewModel(chain))}}
+    // makerjs also picks its own far point to tell which contours of the expansion lie inside the original,
+    // where every contour of every stacked layer is a boundary
+    const contours = u.contours(model)
     const kept = find_chains(expanded).filter(chain => chain.endless).filter(chain => {
+        // an original without closed contours has no inside, so it keeps its whole band either way
+        if (!contours.length) return true
         const {pathContext, offset} = chain.links[0].walkedPath
         const sample = m.point.add(m.point.middle(pathContext), offset)
-        return m.measure.isPointInsideModel(sample, closed, {farPoint: u.farPoint}) == inside
+        return u.inside(sample, contours) == inside
     })
     return {models: {...kept.map(chain => m.chain.toNewModel(chain))}}
 }
 
 const fillet_outline = (model, part_name, radius) => {
+    // the fillets trim paths of every layer and lie beside them, so the result is a single layer
+    delete model.stacked
     m.model.originate(model)
     merge_paths(model)
     for (const [index, chain] of find_chains(model).entries()) {
@@ -465,7 +469,9 @@ const fillet_outline = (model, part_name, radius) => {
 
 exports.parse = (config, points, units) => {
 
-    // output outlines will be collected here
+    // output outlines will be collected here, drawn as a whole
+    const drawings = {}
+    // while later parts refer to these, with stacked layers kept apart
     const outlines = {}
 
     // the config must be an actual object so that the exports have names
@@ -550,12 +556,19 @@ exports.parse = (config, points, units) => {
         }
 
         // final adjustments
-        m.model.originate(outlines[outline_name])
-        m.model.simplify(outlines[outline_name])
+        const outline = m.model.originate(outlines[outline_name])
+        // the drawing has each stretch of line once, even where stacked layers share it...
+        if (outline.stacked) {
+            const drawing = u.deepcopy(outline)
+            delete drawing.stacked
+            drawings[outline_name] = m.model.simplify(drawing)
+        } else drawings[outline_name] = outline
+        // ...while simplifying each layer on its own keeps their contours for later parts
+        for (const layer of u.layers(outline)) m.model.simplify(layer)
 
     }
 
-    return outlines
+    return drawings
 }
 
 exports.inject_outline = (name, outline) => {

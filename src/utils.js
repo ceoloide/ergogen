@@ -4,7 +4,7 @@ const m = require('makerjs')
 // own properties only, so that names every object inherits (like "toString") are not found
 const has = exports.has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
 
-exports.deepcopy = value => {
+const deepcopy = exports.deepcopy = value => {
     if (value === undefined) return undefined
     return JSON.parse(JSON.stringify(value))
 }
@@ -80,30 +80,111 @@ exports.bbox = (arr) => {
 
 const farPoint = exports.farPoint = [1234.1234, 2143.56789]
 
-exports.union = exports.add = (a, b) => {
-    return m.model.combine(a, b, false, true, false, true, {
-        farPoint
-    })
+// a stack of two or more layers is marked, and its child models are those layers in order
+// (a layer is a set of paths resolved together, and any other model is a single layer)
+const layers = exports.layers = model => model.stacked ? Object.values(model.models) : [model]
+
+// a reference places a stack through the origin of its root,
+// which moves into each layer once, before anything handles the layers one by one
+const settle = model => {
+    if (!model.stacked || !model.origin) return
+    for (const layer of layers(model)) m.model.moveRelative(layer, model.origin)
+    delete model.origin
 }
 
-exports.subtract = (a, b) => {
-    return m.model.combine(a, b, false, true, true, false, {
-        farPoint
-    })
+// layers without paths are left out, and a single layer needs no mark
+const stack_of = list => {
+    const kept = list.filter(layer => m.measure.modelExtents(layer))
+    const res = {models: {...kept}}
+    if (kept.length > 1) res.stacked = true
+    return res
 }
 
-exports.intersect = (a, b) => {
-    return m.model.combine(a, b, true, false, true, false, {
-        farPoint
+// as svg outlines are checked: no loose paths, and every chain ends where it starts
+const closed = model => {
+    let res = false
+    m.model.findChains(model, (chains, loose) => {
+        res = !loose.length && chains.every(chain => chain.endless)
     })
+    return res
 }
+
+// booleans change each layer in place, so a stack keeps the layers they leave whole,
+// while the fragments of the layers they cut only close together, and become one layer where the first of them was
+const combine = (a, b, ...flags) => {
+    if (!a.stacked && !b.stacked) return m.model.combine(a, b, ...flags, {farPoint})
+    settle(a)
+    settle(b)
+    const list = [...layers(a), ...layers(b)]
+    const was_closed = list.map(closed)
+    m.model.combine(a, b, ...flags, {farPoint})
+    const cut = {models: {}}
+    const res = []
+    for (const [index, layer] of list.entries()) {
+        // a layer without paths left holds nothing, so it does not decide where the cut layers go either
+        if (!m.measure.modelExtents(layer)) continue
+        if (was_closed[index] && !closed(layer)) {
+            const count = Object.keys(cut.models).length
+            if (!count) res.push(cut)
+            cut.models[count] = layer
+        } else res.push(layer)
+    }
+    return stack_of(res)
+}
+
+exports.union = exports.add = (a, b) => combine(a, b, false, true, false, true)
+
+exports.subtract = (a, b) => combine(a, b, false, true, true, false)
+
+exports.intersect = (a, b) => combine(a, b, true, false, true, false)
 
 exports.stack = (a, b) => {
-    return {
-        models: {
-            a, b
-        }
+    settle(a)
+    settle(b)
+    return stack_of([...layers(a), ...layers(b)])
+}
+
+// arcs and circles match within the tolerances of simplify, and lines in either direction
+const same_path = (a, b) => {
+    const round = ['arc', 'circle']
+    if (!round.includes(a.type) || !round.includes(b.type)) return m.measure.isPathEqual(a, b, 0.005)
+    if (m.measure.pointDistance(a.origin, b.origin) > 0.005 || Math.abs(a.radius - b.radius) > 0.001) return false
+    // angles drop whole turns, so a full turn only matches another one (as findChains tells them)
+    const full = arc => arc.type == 'circle' || m.round(m.angle.ofArcSpan(arc) - 360) === 0
+    if (full(a) || full(b)) return full(a) && full(b)
+    return m.measure.isAngleEqual(a.startAngle, b.startAngle) && m.measure.isAngleEqual(a.endAngle, b.endAngle)
+}
+
+// each path of one contour matches a different path of the other
+const same_contour = (a, b) => {
+    if (a.length != b.length) return false
+    const rest = [...b]
+    for (const path of a) {
+        const index = rest.findIndex(other => same_path(path, other))
+        if (index < 0) return false
+        rest.splice(index, 1)
     }
+    return true
+}
+
+// the closed contours of each layer, as one model per layer, leaving out the contours an earlier layer already drew
+// (simplified as a later reference would see them, so a line drawn there and back has no inside)
+exports.contours = model => {
+    const res = []
+    const drawn = []
+    for (const layer of layers(m.model.originate(deepcopy(model)))) {
+        const chains = (m.model.findChains(m.model.simplify(layer)) || []).filter(chain => chain.endless)
+        const contours = chains.map(chain => chain.links.map(link => link.walkedPath.pathContext))
+        const fresh = chains.filter((chain, index) => !drawn.some(other => same_contour(contours[index], other)))
+        drawn.push(...contours)
+        if (fresh.length) res.push({models: {...fresh.map(chain => m.chain.toNewModel(chain))}})
+    }
+    return res
+}
+
+// a point is inside where an odd number of layers contain it
+exports.inside = (point, contours) => {
+    return contours.filter(contour => m.measure.isPointInsideModel(point, contour, {farPoint})).length % 2 == 1
 }
 
 const semver = exports.semver = (str, name='') => {
