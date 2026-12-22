@@ -1,0 +1,17 @@
+points.zones.matrix:
+outlines:
+  # nothing is left of the rectangle by the time it would be filleted
+  empty:
+    - what: rectangle
+      size: 10
+      expand: -6
+      fillet: 1
+  # a part can still be added to an outline that was empty when filleted
+  refilled:
+    - what: rectangle
+      size: 10
+      expand: -6
+      fillet: 1
+    - what: rectangle
+      size: 10
+      fillet: 1

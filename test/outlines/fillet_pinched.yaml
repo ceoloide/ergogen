@@ -1,0 +1,40 @@
+# the filleted contour touches itself, so some of its corners are shared by four paths
+points:
+  zones:
+    matrix:
+      columns:
+        c0.key.stagger: 3
+        c1.key.stagger: -2
+        c2.key.stagger: 3
+      rows:
+        r0:
+        r1:
+outlines:
+  pinched:
+    - what: rectangle
+      where: /c0/
+      size: [19, 22]
+      bound: true
+      fillet: 2
+    - what: rectangle
+      where: true
+      size: [13, 13]
+      bound: true
+      operation: subtract
+      adjust.shift: [-1, 1]
+      fillet: 1
+    - what: polygon
+      where: true
+      points:
+        - shift: [-8, -6]
+        - shift: [16, 2]
+        - shift: [-4, 12]
+      operation: subtract
+      adjust.shift: [3, 3]
+      fillet: 1
+  # expand only keeps closed contours
+  expanded:
+    - what: outline
+      name: pinched
+      expand: -1
+      fillet: 1
