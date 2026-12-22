@@ -847,6 +847,128 @@ describe('Interface', function() {
         await run({bad: ['big', '-open']}).should.be.rejected
     })
 
+    // every path as straight segments, with arcs split into chords that stay well within the skipped band
+    const segments = model => {
+        const res = []
+        m.model.walk(model, {onPath: ({pathContext: path, offset}) => {
+            if (path.type == 'line') {
+                res.push([m.point.add(path.origin, offset), m.point.add(path.end, offset)])
+                return
+            }
+            const center = m.point.add(path.origin, offset)
+            const start = path.type == 'circle' ? 0 : path.startAngle
+            const span = path.type == 'circle' ? 360 : m.angle.ofArcSpan(path)
+            const steps = Math.ceil(span / 5)
+            const points = [...Array(steps + 1).keys()].map(step => {
+                const angle = (start + span * step / steps) * Math.PI / 180
+                return [center[0] + path.radius * Math.cos(angle), center[1] + path.radius * Math.sin(angle)]
+            })
+            for (let step = 0; step < steps; step++) res.push([points[step], points[step + 1]])
+        }})
+        return res
+    }
+    // inside an odd number of contours, where a ray towards +x crosses an odd number of segments
+    const inside = (p, segs) => {
+        let res = false
+        for (const [a, b] of segs) {
+            if ((a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])) res = !res
+        }
+        return res
+    }
+    // the lines between consecutive corners, the last one closing the loop
+    const edges = corners => corners.map((p, i) => [corners[(i || corners.length) - 1], p])
+    // distance to the nearest of those lines
+    const distance_to = (p, lines) => Math.min(...lines.map(([a, b]) => {
+        const d = m.point.subtract(b, a)
+        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] ** 2 + d[1] ** 2)))
+        return Math.hypot(p[0] - a[0] - t * d[0], p[1] - a[1] - t * d[1])
+    }))
+    // a shape encloses what a ray from a point crosses an odd number of times, where running back cancels out,
+    // and the expansion keeps what it encloses farther than the expansion from every line, or adds what is nearer
+    // (undefined when too close to a line to tell)
+    const expected_inside = (p, shapes, expand) => {
+        const distances = shapes.map(lines => distance_to(p, lines))
+        if (distances.some(d => Math.abs(d - Math.abs(expand)) < 0.03)) return
+        return shapes.some((lines, index) => {
+            const within = inside(p, lines)
+            return expand < 0 ? within && distances[index] > -expand : within || distances[index] <= expand
+        })
+    }
+    // turned by 37 degrees around the point at [3, -2]
+    const turn = ([x, y]) => {
+        const [c, s] = [Math.cos(37 * Math.PI / 180), Math.sin(37 * Math.PI / 180)]
+        return [3 + x * c - y * s, -2 + x * s + y * c]
+    }
+    // turned by -90 degrees and moved to [-7, 4]
+    const move = ([x, y]) => [y - 7, 4 - x]
+    // the shifts that draw a polygon through some corners
+    const shifts = corners => corners.map((p, i) => ({shift: i ? m.point.subtract(p, corners[i - 1]) : p}))
+
+    // what a bound shape covers on its key, as the lines around each part: the shape by the loops of its corners,
+    // and from the key out to the box around the shape and the bind beyond it, the quarter around the key next to each side
+    // with a bind (a mirrored key has its shape drawn mirrored, and its left and right binds swapped),
+    // each with its extents, so that a point only looks at the parts around it
+    const covered = (loops, {x, y, r, meta}) => {
+        const shape = loops.map(loop => loop.map(([px, py]) => [meta.mirrored ? -px : px, py]))
+        const [top, right, bottom, left] = meta.mirrored ? [0, 3, 2, 1].map(i => meta.bind[i]) : meta.bind
+        const [low, high] = [Math.min, Math.max].map(f => [0, 1].map(axis => f(0, ...shape.flat().map(p => p[axis]))))
+        const [lo, hi] = [[low[0] - left, low[1] - bottom], [high[0] + right, high[1] + top]]
+        const quarter = (x0, y0, x1, y1) => [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]
+        const quarters = [
+            [top || right, quarter(0, 0, hi[0], hi[1])], [right || bottom, quarter(0, lo[1], hi[0], 0)],
+            [bottom || left, quarter(lo[0], lo[1], 0, 0)], [left || top, quarter(lo[0], 0, 0, hi[1])]
+        ]
+        const [c, s] = [Math.cos(r * Math.PI / 180), Math.sin(r * Math.PI / 180)]
+        const place = ([px, py]) => [x + px * c - py * s, y + px * s + py * c]
+        return [shape, ...quarters.filter(([bind]) => bind).map(([, loop]) => loop)]
+            .map(loops => loops.flatMap(loop => edges(loop.map(place))))
+            .map(lines => {
+                const [low, high] = [Math.min, Math.max].map(f => [0, 1].map(axis => f(...lines.flat().map(p => p[axis]))))
+                return {lines, low, high}
+            })
+    }
+
+    // the corners of a rectangle by its center and size
+    const box = ([x, y], [w, h]) => [[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2]]
+    // a circle as a corner every 5 degrees, as the segments above have it
+    const round = ([x, y], r) => [...Array(72).keys()].map(i => [x + r * Math.cos(i * Math.PI / 36), y + r * Math.sin(i * Math.PI / 36)])
+    // built-in outlines as the loops they draw, where a side of one loop runs along part of a side of another
+    const built_in = {
+        jstph: [
+            box([0, -2.45], [5.9, 7.6]), box([-1, -4.1], [0.8, 2.2]), box([1, -4.1], [0.8, 2.2]), box([0, 0.55], [4.5, 1.6]),
+            round([-1, 0], 0.2), round([1, 0], 0.2)
+        ],
+        oled: [
+            box([-15.8, -5.99], [38, 12]), box([-18.05, -5.99], [31, 12]), box([-15.05, -7], [22.38, 5.52]),
+            ...[2.18, 4.72, 7.26, 9.8].map(y => round([1.6, -y], 0.5))
+        ],
+        trrs: [
+            box([-2.3, -6.05], [6.1, 12.1]), box([-2.3, 1], [5.6, 2]), round([-4.6, -11.3], 0.45), round([0, -10.2], 0.45),
+            round([0, -6.2], 0.45), round([0, -3.2], 0.45), round([-2.3, -8.6], 0.75), round([-2.3, -1.6], 0.75)
+        ]
+    }
+    const operations = {add: (a, b) => a || b, subtract: (a, b) => a && !b, intersect: (a, b) => a && b}
+
+    // where an outline isn't drawn as the lines around a region, checked every 0.5 along the lines it is made of and those
+    // it draws: it has a line where the region is on one side only, and at most the stretches drawn there and back elsewhere
+    const misdrawn = (model, lines, region, stretches) => {
+        const drawn = segments(model)
+        // (off the ends and the middle of each line, with the sides told 0.003 away from it)
+        const along = list => list.flatMap(([a, b]) => {
+            const [x, y] = m.point.subtract(b, a)
+            const length = Math.hypot(x, y)
+            const count = Math.ceil(length / 0.5)
+            return [...Array(count).keys()].map(i => {
+                const p = m.point.add(a, [x * (i + 0.37) / count, y * (i + 0.37) / count])
+                const [left, right] = [0.003, -0.003].map(step => region(m.point.add(p, [-y * step / length, x * step / length])))
+                return [p, left != right]
+            })
+        })
+        const missing = along(lines).filter(([p, border]) => border && distance_to(p, drawn) > 0.002)
+        const extra = along(drawn).filter(([p, border]) => !border && distance_to(p, stretches) > 0.002)
+        return [...missing, ...extra].map(([p]) => p)
+    }
+
     it('expanded stacks', async function() {
         // squares as their center, size and corner radius, the parts that draw them,
         // and whether the last part also expands in place
@@ -902,34 +1024,6 @@ describe('Interface', function() {
             const q = [0, 1].map(i => Math.abs(p[i] - center[i]) - (size / 2 - r))
             return Math.hypot(Math.max(q[0], 0), Math.max(q[1], 0)) + Math.min(Math.max(q[0], q[1]), 0) - r
         }
-        // every path as straight segments, with arcs split into chords that stay well within the skipped band
-        const segments = model => {
-            const res = []
-            m.model.walk(model, {onPath: ({pathContext: path, offset}) => {
-                if (path.type == 'line') {
-                    res.push([m.point.add(path.origin, offset), m.point.add(path.end, offset)])
-                    return
-                }
-                const center = m.point.add(path.origin, offset)
-                const start = path.type == 'circle' ? 0 : path.startAngle
-                const span = path.type == 'circle' ? 360 : m.angle.ofArcSpan(path)
-                const steps = Math.ceil(span / 5)
-                const points = [...Array(steps + 1).keys()].map(step => {
-                    const angle = (start + span * step / steps) * Math.PI / 180
-                    return [center[0] + path.radius * Math.cos(angle), center[1] + path.radius * Math.sin(angle)]
-                })
-                for (let step = 0; step < steps; step++) res.push([points[step], points[step + 1]])
-            }})
-            return res
-        }
-        // inside an odd number of contours, where a ray towards +x crosses an odd number of segments
-        const inside = (p, segs) => {
-            let res = false
-            for (const [a, b] of segs) {
-                if ((a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])) res = !res
-            }
-            return res
-        }
 
         const mismatches = []
         let checked = 0
@@ -956,6 +1050,794 @@ describe('Interface', function() {
             }
         }
         checked.should.be.above(500000)
+        mismatches.should.deep.equal([])
+    })
+
+    it('expanded retraced polygons', async function() {
+        // polygons by their corners, each running back over part of itself: a spike out of a corner, a closing line over
+        // part of the first one, also 0.003 off it where that is steep or nearly level, a bridge to a hole, a spike into
+        // a square, a spike out of a square with a jog of two 0.004 lines at another corner, a spike that comes back
+        // 0.002 apart, and walls drawn there and back: from corner to corner of a square, from a corner to a side, in part
+        // between two rooms, two that cut a ring into two cells, two that cross, two that end on sides, and one across
+        // a hole that a bridge leads to, as well as a diamond whose corners lie on the sides of a square, next to a spike
+        // out of another corner, a closing line that runs back nearly along the first one, and a spike that ends 0.0003
+        // off another one
+        const polygons = {
+            spike: [[0, -4], [-5, 4], [-5, 3], [-5, 4], [-12, -1]],
+            sliver: [[-3, 4], [2, 9], [5, 13], [11, 18]],
+            steep: [[0, 0], [0.02, 20], [5, 15], [0.013, 10]],
+            level: [[0, 0], [10, 0.02], [7, 5], [5, 0.013]],
+            keyhole: [[0, 0], [6, 6], [6, 14], [14, 14], [14, 6], [6, 6], [0, 0], [20, 0], [20, 20], [0, 20]],
+            notch: [[0, 0], [10, 0], [10, 10], [5, 10], [5, 4], [5, 10], [0, 10]],
+            jog: [[0, 0.004], [0.004, 0.004], [0.004, 0], [10, 0], [10, 10], [12, 12], [10, 10], [0, 10]],
+            junction: [[0, 0], [10, 0], [10, 10], [12, 12], [10.0014, 10.0014], [0, 10]],
+            diagonal: [[0, 0], [10, 0], [10, 10], [0, 0], [10, 10], [0, 10]],
+            slanted: [[0, 0], [10, 0], [10, 10], [0, 5], [10, 10], [0, 10]],
+            rooms: [[0, 0], [10, 0], [10, 2], [20, 2], [20, 12], [10, 12], [10, 10], [10, 2], [10, 10], [0, 10]],
+            cells: [[0, 0], [20, 0], [20, 20], [14, 14], [6, 14], [6, 6], [14, 6], [14, 14], [20, 20], [0, 20], [0, 0], [6, 6]],
+            cross: [[0, 0], [10, 10], [0, 0], [10, 0], [0, 10], [10, 0], [10, 10], [0, 10]],
+            plus: [[0, 0], [5, 0], [5, 10], [5, 0], [10, 0], [10, 5], [0, 5], [10, 5], [10, 10], [0, 10]],
+            walled_hole: [[0, 0], [6, 6], [14, 6], [14, 14], [6, 6], [14, 14], [6, 14], [6, 6], [0, 0], [20, 0], [20, 20], [0, 20]],
+            inscribed: [[0, 0], [5, 0], [10, 5], [5, 10], [0, 5], [5, 0], [10, 0], [10, 5], [10, 10], [12, 12], [10, 10], [5, 10], [0, 10], [0, 5]],
+            collinear: [[0, 0], [3.333, 1.667], [5, 6], [5, 8], [5, 6], [6.667, 3.333]],
+            spikes: [[0, 0], [10, 0], [10, 10], [12, 12], [10, 10], [11.0003, 11], [10, 10], [0, 10]]
+        }
+        // and polygons by the shifts that draw them, which add up to corners slightly apart where they come back
+        // (as 0.1 + 0.2 - 0.3 is not 0): a spike out of the corner of a square, and a bridge to a hole
+        const drifted = {
+            square_drift: [[0, 0], [10, 0], [0, 10], [0.1, 0.3], [0.2, 0.6], [-0.3, -0.9], [-10, 0]],
+            keyhole_drift: [[0, 0], [6, 6], [0, 8], [8.1, 0], [0.2, 0], [0, -8], [-8.3, 0], [-6, -6], [20, 0], [0, 20], [-20, 0]]
+        }
+        for (const [polygon, list] of Object.entries(drifted)) {
+            // the corners, as the shifts add up one after the other
+            polygons[polygon] = list.map((shift, i) => list.slice(0, i + 1).reduce((a, b) => [a[0] + b[0], a[1] + b[1]]))
+        }
+        // each expands by -1 and 1 and is checked every 0.25, except for the sliver, which encloses a triangle whose inradius
+        // is about 0.35, so it is gone at -0.5 but not at -0.2, and is checked more finely, and the nearly collinear one,
+        // whose triangle has an inradius of about 1.01, so it expands by -0.5 and 0.5
+        const expansions = polygon => ({sliver: [-0.5, -0.2, 0.5], collinear: [-0.5, 0.5]})[polygon] || [-1, 1]
+        const steps = polygon => polygon == 'sliver' ? 0.15 : 0.25
+        const box = {what: 'rectangle', size: 4, adjust: {shift: [40, 0]}}
+        const box_corners = [[38, -2], [42, -2], [42, 2], [38, 2]]
+        const configs = {}
+        const outlines = {}
+        for (const [polygon, corners] of Object.entries(polygons)) {
+            // as listed (by its own shifts, if it has them), reversed, and from the third corner, each where it is and turned
+            const orders = {drawn: corners, reversed: [...corners].reverse(), third: [...corners.slice(2), ...corners.slice(0, 2)]}
+            for (const [order, list] of Object.entries(orders)) {
+                for (const [placement, adjust] of Object.entries({flat: {}, turned: {shift: [3, -2], rotate: 37}})) {
+                    const name = `${polygon}_${order}_${placement}`
+                    const points = order == 'drawn' && drifted[polygon] ? drifted[polygon].map(shift => ({shift})) : shifts(list)
+                    const shape = {what: 'polygon', points, adjust}
+                    outlines[name] = [shape]
+                    // a reference to it, to refer to again
+                    outlines[`${name}_copy`] = [{name}]
+                    // next to a box that it does not touch
+                    outlines[`${name}_box`] = [shape, box]
+                    const place = loop => placement == 'turned' ? loop.map(turn) : loop
+                    for (const [index, expand] of expansions(polygon).entries()) {
+                        const config = {polygon, corners: place(list), expand}
+                        const variants = {
+                            inline: [[{...shape, expand}], config],
+                            // a stack places the outline referred to as it is, while adding it goes through a boolean
+                            placed: [[{name, operation: 'stack', expand}], config],
+                            ref: [[{name, expand}], config],
+                            // and so does a reference to the reference, turned and moved elsewhere
+                            moved: [[{name: `${name}_copy`, adjust: {shift: [-7, 4], rotate: -90}, expand}], {...config, corners: place(list).map(move)}],
+                            box_inline: [[shape, {...box, expand}], {...config, box: true}],
+                            box_placed: [[{name: `${name}_box`, operation: 'stack', expand}], {...config, box: true}]
+                        }
+                        for (const [variant, [parts, variant_config]] of Object.entries(variants)) {
+                            outlines[`${name}_${variant}_${index}`] = parts
+                            configs[`${name}_${variant}_${index}`] = variant_config
+                        }
+                    }
+                }
+            }
+        }
+        const results = await ergogen.process({'points.zones.matrix': {}, outlines}, {debug: true})
+
+        const mismatches = []
+        // the results which are expected to be empty, as no point lies inside them
+        const empty = []
+        let checked = 0
+        for (const [name, {polygon, corners, expand, box}] of Object.entries(configs)) {
+            const shapes = [edges(corners), ...(box ? [edges(box_corners)] : [])]
+            const segs = segments(results.outlines[name].yaml)
+            const xs = corners.map(p => p[0])
+            const ys = corners.map(p => p[1])
+            const step = steps(polygon)
+            let found = false
+            for (let i = Math.floor((Math.min(...xs) - 2) / step); i * step <= Math.max(...xs) + 2; i++) {
+                for (let j = Math.floor((Math.min(...ys) - 2) / step); j * step <= Math.max(...ys) + 2; j++) {
+                    // off the whole and half coordinates of every corner, where rays would run through them
+                    const p = [i * step + 0.007, j * step + 0.013]
+                    const answer = expected_inside(p, shapes, expand)
+                    if (answer === undefined) continue
+                    found = found || answer
+                    checked++
+                    if (inside(p, segs) != answer) mismatches.push(`${name} at ${p}`)
+                }
+            }
+            if (!found) empty.push(name)
+        }
+        checked.should.be.above(2000000)
+        mismatches.should.deep.equal([])
+        // nothing is left only where the sliver shrinks by more than it encloses (the box lies beyond the points checked)
+        empty.should.deep.equal(Object.keys(configs).filter(name => name.startsWith('sliver') && name.endsWith('_0')))
+    })
+
+    // how many points every step across the extents of some shapes and 2 beyond are checked, and those a result gets wrong
+    // (off the whole and half coordinates of every corner, where rays would run through them)
+    const mismatched = (configs, results, step) => {
+        const res = []
+        let checked = 0
+        for (const [name, {shapes, expand}] of Object.entries(configs)) {
+            const segs = segments(results.outlines[name].yaml)
+            const corners = shapes.flat(2)
+            const [xs, ys] = [0, 1].map(axis => corners.map(p => p[axis]))
+            for (let j = Math.floor((Math.min(...ys) - 2) / step); j * step <= Math.max(...ys) + 2; j++) {
+                const y = j * step + 0.013
+                // only the segments across the row can cross a ray along it
+                const across = segs.filter(([a, b]) => (a[1] > y) != (b[1] > y))
+                for (let i = Math.floor((Math.min(...xs) - 2) / step); i * step <= Math.max(...xs) + 2; i++) {
+                    const p = [i * step + 0.007, y]
+                    const answer = expected_inside(p, shapes, expand)
+                    if (answer === undefined) continue
+                    checked++
+                    if (inside(p, across) != answer) res.push(`${name} at ${p}`)
+                }
+            }
+        }
+        return [checked, res]
+    }
+
+    it('expanded shapes along each other', async function() {
+        // two squares whose facing edges run along each other in part, 0, 0.000001 (where they are upright), 0.00002,
+        // 0.002, 0.004 or 0.006 apart, in one outline with an open line or a spike out of a corner, flat and turned,
+        // expanded in place and when a stack places the outline, by -1 and 1
+        const a = [[0, 0], [10, 0], [10, 10], [0, 10]]
+        const b = gap => [[10 + gap, 5], [20 + gap, 5], [20 + gap, 15], [10 + gap, 15]]
+        // squares that touch enclose what they do together
+        const both = [[0, 0], [10, 0], [10, 5], [20, 5], [20, 15], [10, 15], [10, 10], [0, 10]]
+        const spike = [[40, -4], [35, 4], [35, 3], [35, 4], [28, -1]]
+        const others = {
+            open: [{what: 'path', segments: [{type: 'line', points: [{shift: [40, 0]}, {shift: [5, 0]}]}]}, [[40, 0], [45, 0]]],
+            spiked: [{what: 'polygon', points: shifts(spike)}, spike]
+        }
+        const outlines = {}
+        const configs = {}
+        for (const [placement, adjust] of Object.entries({flat: {}, turned: {shift: [3, -2], rotate: 37}})) {
+            const place = loop => placement == 'turned' ? loop.map(turn) : loop
+            const gaps = placement == 'flat' ? [0, 0.000001, 0.00002, 0.002, 0.004, 0.006] : [0, 0.00002, 0.002, 0.004, 0.006]
+            for (const gap of gaps) {
+                for (const [other, [part, corners]] of Object.entries(others)) {
+                    // in nanometers, as names cannot hold a dot
+                    const name = `near_${placement}_${Math.round(gap * 1e6)}_${other}`
+                    const squares = [a, b(gap)].map(corners => ({what: 'polygon', points: shifts(corners), adjust}))
+                    outlines[name] = [...squares, {...part, adjust}]
+                    const shapes = [...(gap ? [a, b(gap)] : [both]), corners].map(loop => edges(place(loop)))
+                    for (const expand of [-1, 1]) {
+                        outlines[`${name}_inline_${expand}`] = [...squares, {...part, adjust, expand}]
+                        outlines[`${name}_placed_${expand}`] = [{name, operation: 'stack', expand}]
+                        configs[`${name}_inline_${expand}`] = {shapes, expand}
+                        configs[`${name}_placed_${expand}`] = {shapes, expand}
+                    }
+                }
+            }
+        }
+        const results = await ergogen.process({'points.zones.matrix': {}, outlines}, {debug: true})
+
+        const [checked, mismatches] = mismatched(configs, results, 0.25)
+        checked.should.be.above(1000000)
+        mismatches.should.deep.equal([])
+    })
+
+    it('expanded rooms in a row', async function() {
+        // rooms in a row, whose walls run from the floor, which bends where each wall meets it, up to the ceiling and back,
+        // expanded by -1 and 1, which keeps what they enclose together, as the walls drawn there and back cancel out
+        const row = count => [
+            ...[...Array(count - 1).keys()].flatMap(i => [[10 * i + 5, -1], [10 * i + 10, 0], [10 * i + 10, 10], [10 * i + 10, 0]]),
+            [10 * count - 5, -1], [10 * count, 0], [10 * count, 10], [0, 10], [0, 0]
+        ]
+        const placements = {flat: [{}, loop => loop], turned: [{shift: [3, -2], rotate: 37}, loop => loop.map(turn)]}
+        // each row in place, and some also turned, or placed by a stack, as they are or turned again elsewhere
+        // (only some, as expanding a long row takes a while)
+        const variants = [
+            [6, ['flat inline']], [7, ['flat inline', 'flat placed', 'turned inline', 'turned moved']],
+            [8, ['flat inline']], [12, ['flat inline']], [20, ['flat inline', 'turned moved']]
+        ]
+        const outlines = {}
+        const configs = {}
+        for (const [count, list] of variants) {
+            for (const [placement, variant] of list.map(each => each.split(' '))) {
+                const [adjust, place] = placements[placement]
+                const name = `rooms_${count}_${placement}`
+                const shape = {what: 'polygon', points: shifts(row(count)), adjust}
+                outlines[name] = [shape]
+                const corners = place(row(count))
+                for (const expand of [-1, 1]) {
+                    outlines[`${name}_${variant}_${expand}`] = {
+                        inline: [{...shape, expand}],
+                        placed: [{name, operation: 'stack', expand}],
+                        moved: [{name, operation: 'stack', adjust: {shift: [-7, 4], rotate: -90}, expand}]
+                    }[variant]
+                    configs[`${name}_${variant}_${expand}`] = {shapes: [edges(variant == 'moved' ? corners.map(move) : corners)], expand}
+                }
+            }
+        }
+        const results = await ergogen.process({'points.zones.matrix': {}, outlines}, {debug: true})
+
+        const [checked, mismatches] = mismatched(configs, results, 0.25)
+        checked.should.be.above(500000)
+        mismatches.should.deep.equal([])
+    })
+
+    // a grid of rooms, whose corners lie off the lines through the others, so that no two walls continue each other,
+    // drawn as one polygon along the floor, up each wall to the ceiling and back, back along the ceiling,
+    // and down the left side, across each wall to the right side and back, which encloses all of it
+    const corner = (i, j) => [10 * i + ((i * 7 + j * 3) % 5 - 2) * 0.4, 10 * j + ((i * 3 + j * 5) % 5 - 2) * 0.4]
+    const steps = count => [...Array(count + 1).keys()]
+    const there_and_back = list => [...list, ...list.slice(0, -1).reverse()]
+    const grid = count => [
+        ...steps(count).slice(0, count).flatMap(i => i ? there_and_back(steps(count).map(j => [i, j])) : [[0, 0]]),
+        ...steps(count).map(j => [count, j]), ...steps(count).slice(0, count).reverse().map(i => [i, count]),
+        ...steps(count).slice(1, count).reverse().flatMap(j => there_and_back(steps(count).map(i => [i, j])))
+    ].map(([i, j]) => corner(i, j))
+    // a square with two walls from the middle of its top to the corners below
+    const v_wall = [[0, 0], [5, 10], [10, 0], [5, 10], [0, 10], [0, 0], [10, 0], [10, 10], [5, 10]]
+    // the same corners from each of them, and either way round
+    const every = corners => [corners, [...corners].reverse()].flatMap(list => list.map((p, i) => [...list.slice(i), ...list.slice(0, i)]))
+
+    it('expanded walled polygons', async function() {
+        // the same three by three rooms, drawn once along the sides of the middle one, which is a hole then,
+        // and there and back along the other walls
+        const ring = [
+            [0, 0], [1, 0], [1, 1], [2, 1], [2, 2], [1, 2], [1, 1], [1, 0], [2, 0], [2, 1], [2, 0], [3, 0], [3, 1], [2, 1], [3, 1],
+            [3, 2], [2, 2], [3, 2], [3, 3], [2, 3], [2, 2], [2, 3], [1, 3], [1, 2], [1, 3], [0, 3], [0, 2], [1, 2], [0, 2], [0, 1],
+            [1, 1], [0, 1]
+        ].map(([i, j]) => corner(i, j))
+        // holes in a row, each hung from the ceiling by a wall and from one point of the floor by two
+        const hung = count => [
+            [0, 10], ...[...Array(count).keys()].flatMap(i => [
+                [10 * i + 5, 10], [10 * i + 5, 7], [10 * i + 3, 7], [10 * i + 3, 3], [10 * i + 7, 3], [10 * i + 7, 7],
+                [10 * i + 5, 7], [10 * i + 5, 10]
+            ]), [10 * count, 10], [10 * count, 0],
+            ...[...Array(count).keys()].reverse().flatMap(i => [[10 * i + 5, 0], [10 * i + 3, 3], [10 * i + 5, 0], [10 * i + 7, 3], [10 * i + 5, 0]]),
+            [0, 0]
+        ]
+        // six corners with walls from one of them to two others
+        const hexagon = [
+            [22.51, 1.92], [7.15, 14.08], [-11.52, -16.83], [7.15, 14.08], [-21.31, -0.18], [7.15, 14.08], [-11.37, 18.67],
+            [-21.31, -0.18], [-11.52, -16.83], [10.43, -17.79]
+        ]
+
+        const outlines = {}
+        const configs = {}
+        // each shape drawn in place, placed by a stack, added, and through a reference to a reference, turned and moved
+        // elsewhere, expanded by -1 and 1, with the number of contours that each gives
+        const expanded = (name, shape, corners, counts) => {
+            outlines[name] = [shape]
+            outlines[`${name}_copy`] = [{name}]
+            for (const [index, expand] of [-1, 1].entries()) {
+                const variants = {
+                    inline: [{...shape, expand}],
+                    placed: [{name, operation: 'stack', expand}],
+                    ref: [{name, expand}],
+                    moved: [{name: `${name}_copy`, adjust: {shift: [-7, 4], rotate: -90}, expand}]
+                }
+                for (const [variant, parts] of Object.entries(variants)) {
+                    outlines[`${name}_${variant}_${expand}`] = parts
+                    const shapes = [edges(variant == 'moved' ? corners.map(move) : corners)]
+                    configs[`${name}_${variant}_${expand}`] = {shapes, expand, count: counts[index]}
+                }
+            }
+        }
+        const polygon = (corners, adjust={}) => ({what: 'polygon', points: shifts(corners), adjust})
+        // the grid of rooms gives each room, and the ring each room but the hole, flat and turned
+        for (const [placement, adjust, place] of [['flat', {}, loop => loop], ['turned', {shift: [3, -2], rotate: 37}, loop => loop.map(turn)]]) {
+            expanded(`grid_${placement}`, polygon(grid(3), adjust), place(grid(3)), [9, 1])
+            expanded(`ring_${placement}`, polygon(ring, adjust), place(ring), [8, 2])
+        }
+        // a row of seven hung holes and a grid of six by six rooms, turned
+        expanded('hung', polygon(hung(7), {shift: [3, -2], rotate: 37}), hung(7).map(turn), [15, 8])
+        expanded('grid_6', polygon(grid(6), {shift: [3, -2], rotate: 37}), grid(6).map(turn), [36, 1])
+        for (const [index, corners] of every(v_wall).entries()) expanded(`v_wall_${index}`, polygon(corners), corners, [3, 1])
+        for (const [index, corners] of every(hexagon).entries()) expanded(`hexagon_${index}`, polygon(corners), corners, [3, 1])
+        // a path whose closing line runs back over its first stretch, and one whose wall spans two segments
+        const line = points => ({type: 'line', points: points.map(shift => ({shift}))})
+        const closing = {what: 'path', segments: [line([[0, 0], [10, 0], [0, 10], [-5, -10]])]}
+        expanded('closing', closing, [[0, 0], [10, 0], [10, 10], [5, 0]], [1, 1])
+        const spanning = {what: 'path', segments: [line([[0, 0], [10, 0], [0, 10], [-5, 0], [0, -10]]), line([[0, 10], [-5, 0]])]}
+        expanded('spanning', spanning, [[0, 0], [10, 0], [10, 10], [5, 10], [5, 0], [5, 10], [0, 10]], [2, 1])
+        // two walled squares stacked through references, one of them cut by a bar, which leaves two halves,
+        // each divided by what is left of its wall
+        outlines.walled = [polygon([[0, 0], [20, 0], [20, 20], [0, 0], [20, 20], [0, 20]])]
+        outlines.walled_pair = [
+            {name: 'walled', operation: 'stack'},
+            {name: 'walled', operation: 'stack', adjust: {shift: [30, 0]}},
+            {what: 'rectangle', size: [26, 4], adjust: {shift: [10, 10]}, operation: 'subtract'}
+        ]
+        const halves = [
+            [[0, 0], [20, 0], [20, 8], [8, 8], [0, 0], [8, 8], [0, 8]],
+            [[0, 12], [12, 12], [20, 20], [12, 12], [20, 12], [20, 20], [0, 20]],
+            [[30, 0], [50, 0], [50, 20], [30, 0], [50, 20], [30, 20]]
+        ].map(edges)
+        for (const [index, expand] of [-1, 1].entries()) {
+            outlines[`walled_pair_${expand}`] = [{name: 'walled_pair', expand}]
+            configs[`walled_pair_${expand}`] = {shapes: halves, expand, count: [6, 3][index]}
+        }
+        const results = await ergogen.process({'points.zones.matrix': {}, outlines}, {debug: true})
+
+        // every 0.5, as the number of contours each result has also tells whether it has every one
+        const [checked, mismatches] = mismatched(configs, results, 0.5)
+        checked.should.be.above(1500000)
+        mismatches.should.deep.equal([])
+        // the contours that each result has
+        const contours = name => m.model.findChains(results.outlines[name].yaml).filter(chain => chain.endless).length
+        Object.keys(configs).filter(name => contours(name) != configs[name].count).should.deep.equal([])
+    })
+
+    // the pieces of some lines inside or outside a shape, cut where they cross its lines
+    // (where they cross a line that it draws twice, the piece between the two cuts has no length and is left out)
+    const clipped = (lines, shape, within) => lines.flatMap(([a, b]) => {
+        const d = m.point.subtract(b, a)
+        const cuts = shape.flatMap(([c, e]) => {
+            const [f, g] = [m.point.subtract(e, c), m.point.subtract(c, a)]
+            const den = d[0] * f[1] - d[1] * f[0]
+            const [t, s] = [(g[0] * f[1] - g[1] * f[0]) / den, (g[0] * d[1] - g[1] * d[0]) / den]
+            return t > 0 && t < 1 && s >= 0 && s <= 1 ? [t] : []
+        }).sort((x, y) => x - y)
+        const stops = [0, ...cuts, 1].map(t => [a[0] + t * d[0], a[1] + t * d[1]])
+        return stops.slice(1).map((q, i) => [stops[i], q]).filter(([p, q]) => {
+            return m.measure.pointDistance(p, q) > 1e-9 && inside([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], shape) == within
+        })
+    })
+
+    it('cut walled polygons in stacks', async function() {
+        // walled polygons stacked with a square apart from them and cut by a bar, which joins what is left of each into
+        // a single layer, also where more than two of its lines meet: the square with walls, from every corner and either
+        // way round, minus the bar, plus the bar, and cutting the bar, and the grid of rooms the same way minus the bar,
+        // expanded by a reference both ways
+        const rectangle = ([x, y], [w, h]) => {
+            return edges([[x - w / 2, y - h / 2], [x + w / 2, y - h / 2], [x + w / 2, y + h / 2], [x - w / 2, y + h / 2]])
+        }
+        const cases = [
+            ['v_wall', v_wall, [[5, 5], [14, 2]], [30, 5], 0.5, ['subtract', 'add', 'cut']],
+            ['grid', grid(3), [[15, 13.7], [40, 3]], [50, 15], 1, ['subtract']]
+        ]
+        const outlines = {}
+        const configs = {}
+        for (const [shape, drawn, [center, size], apart, distance, operations] of cases) {
+            const bar = {what: 'rectangle', size, adjust: {shift: center}}
+            const square = {what: 'rectangle', size: 10, adjust: {shift: apart}, operation: 'stack'}
+            const [bar_lines, square_lines] = [rectangle(center, size), rectangle(apart, [10, 10])]
+            for (const [index, corners] of every(drawn).entries()) {
+                const polygon = {what: 'polygon', points: shifts(corners)}
+                const lines = edges(corners)
+                // the parts, and the lines left: makerjs keeps the lines of each side outside the other, but those of
+                // the side it subtracts inside the other, so the walls inside the bar stay where the polygon cuts it
+                const variants = {
+                    subtract: [
+                        [polygon, square, {...bar, operation: 'subtract'}],
+                        [...clipped(lines, bar_lines, false), ...clipped(bar_lines, lines, true)]
+                    ],
+                    add: [
+                        [polygon, square, {...bar, operation: 'add'}],
+                        [...clipped(lines, bar_lines, false), ...clipped(bar_lines, lines, false)]
+                    ],
+                    cut: [
+                        [bar, square, {...polygon, operation: 'subtract'}],
+                        [...clipped(bar_lines, lines, false), ...clipped(lines, bar_lines, true)]
+                    ]
+                }
+                for (const operation of operations) {
+                    const [parts, left] = variants[operation]
+                    const name = `${shape}_${index}_${operation}`
+                    outlines[name] = parts
+                    for (const [suffix, expand] of Object.entries({in: -distance, out: distance})) {
+                        outlines[`${name}_${suffix}`] = [{name, expand}]
+                        configs[`${name}_${suffix}`] = {shapes: [left, square_lines], expand}
+                    }
+                }
+            }
+        }
+        const results = await ergogen.process({'points.zones.matrix': {}, outlines}, {debug: true})
+
+        const [checked, mismatches] = mismatched(configs, results, 0.5)
+        checked.should.be.above(1000000)
+        mismatches.should.deep.equal([])
+    })
+
+    it('expanded fine curves', async function() {
+        // a fine curve, whose pieces are mostly shorter than 0.005, closed by lines, as drawn and with a spike out of
+        // a corner, drawn there and back
+        const curve = spike => ({what: 'path', segments: [
+            {type: 'line', points: [{shift: [0, 0]}, {shift: [5, 0]}, ...(spike ? [{shift: [0, -2]}, {shift: [0, 2]}] : [])]},
+            {type: 'bezier', accuracy: 0.01, points: [{shift: [3, 5]}, {shift: [7, 8]}, {shift: [-10, 10]}]}
+        ]})
+        const outlines = {curve: [curve(false)], spiked: [curve(true)]}
+        for (const [name, spike] of Object.entries({curve: false, spiked: true})) {
+            outlines[`${name}_inline`] = [{...curve(spike), expand: -0.5}]
+            outlines[`${name}_ref`] = [{name, expand: -0.5}]
+        }
+        const results = await ergogen.process({'points.zones.matrix': {}, outlines}, {debug: true})
+
+        // the spike lies outside the curve, so each shrinks as the closed curve does by itself
+        const names = ['curve_ref', 'spiked_inline', 'spiked_ref']
+        const expected = segments(results.outlines.curve_inline.yaml)
+        const segs = names.map(name => segments(results.outlines[name].yaml))
+        const mismatches = []
+        let found = 0
+        for (let i = -10; i <= 120; i++) {
+            for (let j = -30; j <= 240; j++) {
+                const p = [i * 0.1 + 0.007, j * 0.1 + 0.013]
+                const answer = inside(p, expected)
+                if (answer) found++
+                for (const [index, name] of names.entries()) {
+                    if (inside(p, segs[index]) != answer) mismatches.push(`${name} at ${p}`)
+                }
+            }
+        }
+        found.should.be.above(10000)
+        mismatches.should.deep.equal([])
+    })
+
+    it('combined retraced shapes', async function() {
+        // shapes that draw a stretch there and back, as the part that draws each, the loops of its corners, and the angle
+        // of that stretch: a square with a tab out of a side, a keyhole, a spike out of a corner, a spike into a square,
+        // a square with a wall from corner to corner, and the jstph and trrs outlines
+        const shapes = {}
+        const polygons = {
+            tab: [[[0, 0], [10, 0], [10, 5], [14, 5], [10, 5], [10, 10], [0, 10]], 0],
+            keyhole: [[[0, 0], [6, 6], [6, 14], [14, 14], [14, 6], [6, 6], [0, 0], [20, 0], [20, 20], [0, 20]], 45],
+            spike: [[[0, -4], [-5, 4], [-5, 3], [-5, 4], [-12, -1]], 90],
+            notch: [[[0, 0], [10, 0], [10, 10], [5, 10], [5, 4], [5, 10], [0, 10]], 90],
+            wall: [[[0, 0], [10, 0], [10, 10], [0, 0], [10, 10], [0, 10]], 45]
+        }
+        for (const [name, [corners, angle]] of Object.entries(polygons)) {
+            shapes[name] = [{what: 'polygon', points: shifts(corners)}, [corners], angle]
+        }
+        for (const name of ['jstph', 'trrs']) shapes[name] = [{what: name}, built_in[name], 0]
+
+        const outlines = {}
+        const pairs = []
+        for (const [shape, [part, loops, angle]] of Object.entries(shapes)) {
+            outlines[shape] = [part]
+            // rectangles of three sizes at nine places across the shape, off the lines through its corners,
+            // as well as the two that a reference to the tab and to the keyhole lost their sides to
+            const corners = loops.flat()
+            const [low, high] = [Math.min, Math.max].map(f => [0, 1].map(axis => f(...corners.map(p => p[axis]))))
+            const [w, h] = [high[0] - low[0], high[1] - low[1]]
+            const rectangles = [[0.9, 0.2], [0.4, 0.4], [0.2, 0.8]].flatMap(([fw, fh]) => [0.15, 0.5, 0.85].flatMap(fx => {
+                return [0.15, 0.5, 0.85].map(fy => [[low[0] + fx * w + 0.13, low[1] + fy * h + 0.07], [fw * w, fh * h]])
+            }))
+            if (shape == 'tab') rectangles.push([[0, 0], [14, 3]])
+            if (shape == 'keyhole') rectangles.push([[-2, -2], [6, 6]])
+            for (const [index, [center, size]] of rectangles.entries()) {
+                const rectangle = {what: 'rectangle', size, adjust: {shift: center}}
+                const names = []
+                for (const operation of Object.keys(operations)) {
+                    // drawn in place and by reference, after the rectangle or before it
+                    const variants = {
+                        inline: [part, {...rectangle, operation}],
+                        ref: [{name: shape}, {...rectangle, operation}],
+                        first: [rectangle, {...part, operation}],
+                        first_ref: [rectangle, {name: shape, operation}]
+                    }
+                    for (const [variant, parts] of Object.entries(variants)) {
+                        const name = `${shape}_${index}_${operation}_${variant}`
+                        outlines[name] = parts
+                        names.push([name, operation, variant.startsWith('first')])
+                    }
+                }
+                // the outlines with small loops are checked more finely
+                const step = loops.length > 1 ? 0.15 : 0.25
+                pairs.push({angle, step, shape: loops.flatMap(edges), rectangle: edges(box(center, size)), names})
+            }
+        }
+        const results = await ergogen.process({'points.zones.matrix': {}, outlines}, {debug: true})
+
+        // the drawing has the stretch, where it is left, as a single line, so each point is checked by a ray along it,
+        // which no line in that direction crosses, every step in rows along it across the shape and the rectangle and 1 beyond
+        // (with rows and points off the corners, where rays would run through them, and 0.03 off every line)
+        const mismatches = []
+        let checked = 0
+        let found = 0
+        for (const {angle, step, shape, rectangle, names} of pairs) {
+            const [c, s] = [Math.cos(angle * Math.PI / 180), Math.sin(angle * Math.PI / 180)]
+            // turned back by the angle of the stretch, where the rays run towards +x, and forth again
+            const back = ([x, y]) => [x * c + y * s, y * c - x * s]
+            const forth = ([x, y]) => [x * c - y * s, x * s + y * c]
+            const segs = names.map(([name]) => segments(results.outlines[name].yaml).map(seg => seg.map(back)))
+            const lines = [...shape, ...rectangle]
+            const [xs, ys] = [0, 1].map(axis => lines.flat().map(p => back(p)[axis]))
+            for (let j = Math.floor((Math.min(...ys) - 1) / step); j * step <= Math.max(...ys) + 1; j++) {
+                const y = j * step + 0.013
+                // only the segments across the row can cross a ray along it
+                const across = segs.map(list => list.filter(([a, b]) => (a[1] > y) != (b[1] > y)))
+                for (let i = Math.floor((Math.min(...xs) - 1) / step); i * step <= Math.max(...xs) + 1; i++) {
+                    const q = [i * step + 0.007, y]
+                    const p = forth(q)
+                    if (distance_to(p, lines) < 0.03) continue
+                    const [in_shape, in_rectangle] = [inside(p, shape), inside(p, rectangle)]
+                    for (const [index, [name, operation, first]] of names.entries()) {
+                        const answer = first ? operations[operation](in_rectangle, in_shape) : operations[operation](in_shape, in_rectangle)
+                        checked++
+                        if (answer) found++
+                        if (inside(q, across[index]) != answer) mismatches.push(`${name} at ${p}`)
+                    }
+                }
+            }
+        }
+        checked.should.be.above(1000000)
+        found.should.be.above(100000)
+        mismatches.should.deep.equal([])
+    })
+
+    // a square with a wall across its middle, from the key at its corner
+    const walled = [[0, 0], [10, 0], [10, 5], [0, 5], [10, 5], [10, 10], [0, 10]]
+
+    it('bound retraced shapes', async function() {
+        // the walled square and the built-in outlines have a side along the binding, where the stretch they draw
+        // there and back ends or runs (as the part, its loops, and those stretches), flat, turned or mirrored
+        const shapes = {
+            walled: [{what: 'polygon', points: shifts(walled)}, [walled], [[[0, 5], [10, 5]]]],
+            jstph: [{what: 'jstph'}, built_in.jstph, [[[-2.25, 1.35], [2.25, 1.35]]]],
+            oled: [{what: 'oled'}, built_in.oled, [-11.99, 0.01].map(y => [[-33.55, y], [-2.55, y]])],
+            // (the binding covers this one, which leaves a clean outline)
+            trrs: [{what: 'trrs'}, built_in.trrs, []]
+        }
+        const outlines = Object.fromEntries(Object.entries(shapes).map(([name, [part]]) => [name, [{...part, where: true, bound: true}]]))
+        const wrong = []
+        let checked = 0
+        for (const bind of [5, [10, 10, 0, 0], [0, 5, 0, 5], [0, 0, 7, 7]]) {
+            for (const [columns, rows] of [[1, 1], [2, 1], [1, 2], [2, 2]]) {
+                for (const [rotate, mirrored] of [[0, false], [20, false], ...(columns == 1 ? [[20, true]] : [])]) {
+                    const zone = {
+                        anchor: {rotate},
+                        columns: Object.fromEntries([...Array(columns).keys()].map(i => [`c${i + 1}`, {}])),
+                        rows: Object.fromEntries([...Array(rows).keys()].map(i => [`r${i + 1}`, {}])),
+                        key: {bind}
+                    }
+                    const mirror = mirrored ? {mirror: {ref: 'matrix_c1_r1', distance: 60}} : {}
+                    const results = await ergogen.process({points: {zones: {matrix: zone}, ...mirror}, outlines}, {debug: true})
+                    const points = Object.values(results.points)
+                    points.length.should.equal(columns * rows * (mirrored ? 2 : 1))
+                    for (const [name, [, loops, stretches]] of Object.entries(shapes)) {
+                        const parts = points.flatMap(point => covered(loops, point))
+                        const doubled = points.flatMap(({x, y, r, meta}) => stretches.map(ends => ends.map(([px, py]) => {
+                            return m.point.add([x, y], m.point.rotate([meta.mirrored ? -px : px, py], r))
+                        })))
+                        const region = p => parts.some(({lines, low, high}) => {
+                            return low[0] <= p[0] && p[0] <= high[0] && low[1] <= p[1] && p[1] <= high[1] && inside(p, lines)
+                        })
+                        const places = misdrawn(results.outlines[name].yaml, parts.flatMap(({lines}) => lines), region, doubled)
+                        if (places.length) wrong.push(`${name} ${bind} ${columns}x${rows} ${rotate} ${mirrored} at ${places[0]}`)
+                        checked++
+                    }
+                }
+            }
+        }
+        checked.should.equal(160)
+        wrong.should.deep.equal([])
+    })
+
+    it('combined flush shapes', async function() {
+        // shapes that draw a stretch there and back, with rectangles that have a side along one of theirs:
+        // the walled square, also with a square stacked next to it, a square with a spike that starts at its top side
+        // and runs out of the bottom one, and the jstph and trrs outlines
+        const spiked = [[0, 0], [10, 0], [10, 10], [5, 10], [5, -3], [5, 10], [0, 10]]
+        const polygon = corners => ({what: 'polygon', points: shifts(corners)})
+        const neighbor = box([15, 8], [10, 10])
+        // each as its parts, the loops of each of them, and the stretches
+        const shapes = {
+            walled: [[polygon(walled)], [[walled]], [[[0, 5], [10, 5]]]],
+            stacked: [
+                [polygon(walled), {...polygon(neighbor), operation: 'stack'}], [[walled], [neighbor]],
+                [[[0, 5], [10, 5]], [[10, 3], [10, 10]]]
+            ],
+            spiked: [[polygon(spiked)], [[spiked]], [[[5, -3], [5, 10]]]],
+            jstph: [[{what: 'jstph'}], [built_in.jstph], [[[-2.25, 1.35], [2.25, 1.35]]]],
+            trrs: [[{what: 'trrs'}], [built_in.trrs], [[[-5.1, 0], [0.5, 0]]]]
+        }
+        const outlines = {}
+        const checks = []
+        for (const [shape, [parts, layers, stretches]] of Object.entries(shapes)) {
+            outlines[shape] = parts
+            // on either side of each side of the shape, across all of it, part of it, or up to its other sides
+            const corners = layers.flat().filter(loop => loop.length < 72).flat()
+            const [xs, ys] = [0, 1].map(axis => [...new Set(corners.map(p => p[axis]))].sort((a, b) => a - b))
+            const spans = list => [[list[0] - 2, list.at(-1) + 2], [list[0], list.at(-1)], [list[0] + 1.3, list.at(-1) - 2.6]]
+            const across = (list, other) => list.flatMap(at => [-20, 20].flatMap(size => {
+                return spans(other).map(([from, to]) => [[at + size / 2, (from + to) / 2], [Math.abs(size), to - from]])
+            }))
+            const rectangles = [...across(xs, ys), ...across(ys, xs).map(([center, size]) => [[...center].reverse(), [...size].reverse()])]
+            // the walled square as half of a plate
+            if (shape == 'walled') rectangles.push([[10, 5], [20, 10]])
+            for (const [index, [center, size]] of rectangles.entries()) {
+                const rectangle = {what: 'rectangle', size, adjust: {shift: center}}
+                const lines = [...layers.map(loops => loops.flatMap(edges)), edges(box(center, size))]
+                const in_shape = p => lines.slice(0, -1).some(layer => inside(p, layer))
+                const in_rectangle = p => inside(p, lines.at(-1))
+                for (const [operation, answer] of Object.entries(operations)) {
+                    const after = p => answer(in_shape(p), in_rectangle(p))
+                    const before = p => answer(in_rectangle(p), in_shape(p))
+                    const variants = {
+                        ref: [[{name: shape}, {...rectangle, operation}], after],
+                        first_ref: [[rectangle, {name: shape, operation}], before]
+                    }
+                    if (parts[0].what == 'polygon' && parts.length == 1) {
+                        variants.inline = [[...parts, {...rectangle, operation}], after]
+                        variants.first = [[rectangle, {...parts[0], operation}], before]
+                    }
+                    for (const [variant, [list, region]] of Object.entries(variants)) {
+                        const name = `${shape}_${index}_${operation}_${variant}`
+                        outlines[name] = list
+                        checks.push([name, lines.flat(), region, stretches])
+                    }
+                }
+            }
+        }
+        // a circle across a side of the walled square, which has no ends to cut its lines at
+        const [square, circle] = [edges(walled), edges(round([10, 7.5], 2))]
+        outlines.circle = [{what: 'circle', radius: 2, adjust: {shift: [10, 7.5]}}, polygon(walled)]
+        checks.push(['circle', [...square, ...circle], p => inside(p, square) || inside(p, circle), shapes.walled[2]])
+        // a rectangle 0.002 away from a side of the walled square doesn't run along it, so both keep their own lines
+        const near = {what: 'rectangle', size: [6, 14], adjust: {shift: [13.002, 5]}}
+        for (const operation of ['add', 'intersect']) outlines[`near_${operation}`] = [{name: 'walled'}, {...near, operation}]
+        // one inside the walled square, along the side it shares with the square stacked next to it, only shortens the wall
+        outlines.shared = [{name: 'stacked'}, {what: 'rectangle', size: [4, 5], adjust: {shift: [8, 4.5]}}]
+        const shortened = [[0, 0], [10, 0], [10, 10], [0, 10], [0, 5], [6, 5], [0, 5]]
+        const expanded = {}
+        for (const [name, expand] of Object.entries({shared_in: -1, shared_out: 1})) {
+            outlines[name] = [{name: 'shared', expand}]
+            expanded[name] = {shapes: [edges(shortened), edges(neighbor)], expand}
+        }
+        const results = await ergogen.process({'points.zones.matrix': {}, outlines}, {debug: true})
+        m.model.findChains(results.outlines.near_add.yaml).filter(chain => chain.endless).length.should.equal(2)
+        segments(results.outlines.near_intersect.yaml).should.deep.equal([])
+        const wrong = []
+        for (const [name, lines, region, stretches] of checks) {
+            const places = misdrawn(results.outlines[name].yaml, lines, region, stretches)
+            if (places.length) wrong.push(`${name} at ${places[0]}`)
+        }
+        checks.length.should.be.above(1000)
+        wrong.should.deep.equal([])
+        mismatched(expanded, results, 0.25)[1].should.deep.equal([])
+    })
+
+    it('expanded walled squares on keys', async function() {
+        // a square with a wall from corner to corner on each key of two zones, one of them turned and splayed,
+        // added in place and by reference, expanded by -1 and 1, which gives two triangles or a single contour for each
+        const wall = [[0, 0], [10, 0], [10, 10], [0, 0], [10, 10], [0, 10]]
+        const points = {zones: {
+            matrix: {columns: {a: {}, b: {}, c: {}}, rows: {bottom: {}, home: {}, top: {}}},
+            thumb: {anchor: {shift: [70, -30], rotate: 37}, columns: {a: {}, b: {key: {splay: -20}}, c: {}}}
+        }}
+        const square = {what: 'polygon', points: shifts(wall), where: true}
+        const outlines = {walls: [square]}
+        for (const expand of [-1, 1]) {
+            outlines[`walls_inline_${expand}`] = [{...square, expand}]
+            outlines[`walls_ref_${expand}`] = [{name: 'walls', expand}]
+        }
+        const results = await ergogen.process({points, outlines}, {debug: true})
+
+        // each square as its key places it
+        const squares = Object.values(results.points).map(({x, y, r}) => {
+            const [c, s] = [Math.cos(r * Math.PI / 180), Math.sin(r * Math.PI / 180)]
+            return edges(wall.map(([px, py]) => [x + px * c - py * s, y + px * s + py * c]))
+        })
+        squares.length.should.equal(12)
+        const configs = {}
+        for (const name of Object.keys(outlines).filter(name => name != 'walls')) {
+            configs[name] = {shapes: squares, expand: name.endsWith('-1') ? -1 : 1}
+        }
+        const [checked, mismatches] = mismatched(configs, results, 0.25)
+        checked.should.be.above(400000)
+        mismatches.should.deep.equal([])
+        const contours = name => m.model.findChains(results.outlines[name].yaml).filter(chain => chain.endless).length
+        Object.keys(configs).map(contours).should.deep.equal([24, 24, 12, 12])
+    })
+
+    it('bound shapes off their keys', async function() {
+        // squares drawn from each corner of their key, which leave the binding no width or height on the sides they end
+        // at the key on, as well as squares around their key, on 1 to 4 columns by 1 to 3 rows, mirrored or not,
+        // and a path shaped like a D that starts at its key, all bound with the binds autobind gives them
+        const corners = [[1, 1], [-1, 1], [-1, -1], [1, -1]]
+        // (also running past the middle of the key on the other sides, by an overhang)
+        const square = (size, [sx, sy], overhang=0) => [
+            [-sx * overhang, -sy * overhang], [sx * size, -sy * overhang], [sx * size, sy * size], [-sx * overhang, sy * size]
+        ]
+        const d_path = {what: 'path', where: true, bound: true, segments: [
+            {type: 'line', points: [{shift: [0, 0]}, {shift: [19.5, 0]}]},
+            {type: 'arc', points: [{shift: [7.5, 7.5]}, {shift: [-7.5, 7.5]}]},
+            {type: 'line', points: [{shift: [-19.5, 0]}]}
+        ]}
+        // the D as its corners, with the arc split every degree
+        const d_shape = [[0, 0], [19.5, 0], ...[...Array(179).keys()].map(i => {
+            const angle = (i - 89) * Math.PI / 180
+            return [19.5 + 7.5 * Math.cos(angle), 7.5 + 7.5 * Math.sin(angle)]
+        }), [19.5, 15], [0, 15]]
+        const zone = (columns, rows, key={}) => ({
+            columns: Object.fromEntries([...Array(columns).keys()].map(i => [`c${i + 1}`, {}])),
+            rows: Object.fromEntries([...Array(rows).keys()].map(i => [`r${i + 1}`, {}])),
+            key
+        })
+        // mirrored with the last columns of the two halves 8 apart
+        const mirror = columns => ({ref: 'matrix_c1_r1', distance: 38 * (columns - 1) + 8})
+        const bound = loop => ({what: 'polygon', points: shifts(loop), where: true, bound: true})
+        // each set of points, with its outlines as the part that draws each and the corners of that shape on its key
+        const setups = []
+        for (let columns = 1; columns <= 4; columns++) {
+            for (let rows = 1; rows <= 3; rows++) {
+                for (const mirrored of [false, true]) {
+                    const around = square(10, [1, 1]).map(([x, y]) => [x - 5, y - 5])
+                    const shapes = {d: [d_path, d_shape], around: [bound(around), around]}
+                    for (const size of [10, 14]) {
+                        for (const [index, corner] of corners.entries()) {
+                            shapes[`corner_${index}_${size}`] = [bound(square(size, corner)), square(size, corner)]
+                        }
+                    }
+                    const points = {zones: {matrix: zone(columns, rows)}, ...(mirrored ? {mirror: mirror(columns)} : {})}
+                    setups.push([`grid_${columns}_${rows}_${mirrored}`, points, shapes])
+                }
+            }
+        }
+        // a bind on one side only, of a little less than 0.005, exactly that, a little more, and 0.01,
+        // which leaves the squares that end at the key on that side a binding only as wide as the bind,
+        // and squares that run past the middle of their key by a little less or more than 0.005,
+        // which leaves them a binding only that wide on the sides without a bind
+        const squares = overhang => Object.fromEntries(corners.map((corner, index) => {
+            return [`corner_${index}`, [bound(square(10, corner, overhang)), square(10, corner, overhang)]]
+        }))
+        for (const bind of [0.004999, 0.005, 0.005001, 0.01]) {
+            const sides = {top: [bind, 0, 0, 0], right: [0, bind, 0, 0], bottom: [0, 0, bind, 0], left: [0, 0, 0, bind]}
+            for (const [side, list] of Object.entries(sides)) {
+                setups.push([`narrow_${side}_${bind}`, {zones: {matrix: zone(2, 2, {bind: list})}, mirror: mirror(2)}, squares(0)])
+            }
+        }
+        for (const overhang of [0.001, 0.004999, 0.005001, 0.01]) {
+            for (const [columns, rows] of [[1, 2], [2, 1], [2, 2]]) {
+                setups.push([`overhang_${columns}_${rows}_${overhang}`, {zones: {matrix: zone(columns, rows)}, mirror: mirror(columns)}, squares(overhang)])
+            }
+        }
+
+        const mismatches = []
+        const open = []
+        const off = []
+        let checked = 0
+        for (const [setup, points, shapes] of setups) {
+            const outlines = Object.fromEntries(Object.entries(shapes).map(([name, [part]]) => [name, [part]]))
+            const results = await ergogen.process({points, outlines}, {debug: true})
+            for (const [name, [, loop]] of Object.entries(shapes)) {
+                const model = results.outlines[name].yaml
+                if (!m.model.findChains(model).every(chain => chain.endless)) open.push(`${setup} ${name}`)
+                const parts = Object.values(results.points).flatMap(point => covered([loop], point))
+                const [low, high] = [Math.min, Math.max].map(f => [0, 1].map(axis => f(...parts.map(part => f(part.low[axis], part.high[axis])))))
+                // the drawing reaches as far as what the shapes cover, give or take a binding no wider than 0.005
+                // (and what rounding adds to that)
+                const extents = m.measure.modelExtents(model)
+                if ([...extents.low, ...extents.high].some((v, i) => Math.abs(v - [...low, ...high][i]) > 0.005 + 1e-9)) off.push(`${setup} ${name}`)
+                const segs = segments(model)
+                // every 1 across and 2 beyond, off the whole and half coordinates of every corner, and 0.03 off every line
+                for (let j = Math.floor(low[1] - 2); j <= high[1] + 2; j++) {
+                    const y = j + 0.013
+                    const across = segs.filter(([a, b]) => (a[1] > y) != (b[1] > y))
+                    const row = parts.filter(part => part.low[1] - 0.03 <= y && y <= part.high[1] + 0.03)
+                    for (let i = Math.floor(low[0] - 2); i <= high[0] + 2; i++) {
+                        const p = [i + 0.007, y]
+                        const near = row.filter(part => part.low[0] - 0.03 <= p[0] && p[0] <= part.high[0] + 0.03)
+                        if (near.some(part => distance_to(p, part.lines) < 0.03)) continue
+                        checked++
+                        if (inside(p, across) != near.some(part => inside(p, part.lines))) mismatches.push(`${setup} ${name} at ${p}`)
+                    }
+                }
+            }
+        }
+        checked.should.be.above(500000)
+        open.should.deep.equal([])
+        off.should.deep.equal([])
         mismatches.should.deep.equal([])
     })
 

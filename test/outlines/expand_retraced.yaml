@@ -1,0 +1,145 @@
+# a polygon that runs back over part of itself still encloses the rest, so expanding keeps the side asked for
+points.zones.matrix:
+outlines:
+  # a spike out of a corner, drawn there and back
+  spike:
+    - &spike
+      what: polygon
+      points: [{shift: [0, -4]}, {shift: [-5, 8]}, {shift: [0, -1]}, {shift: [0, 1]}, {shift: [-7, -5]}]
+  spike_in:
+    - <<: *spike
+      expand: -1
+  spike_out:
+    - <<: *spike
+      expand: 1
+  spike_ref_in:
+    - {name: spike, expand: -1}
+  spike_ref_out:
+    - {name: spike, expand: 1}
+  # next to a shape that it does not touch
+  spike_box_in:
+    - *spike
+    - what: rectangle
+      size: 4
+      adjust.shift: [20, 0]
+      expand: -1
+  # a closing line that runs back over part of the first one, which leaves a thin triangle (its inradius is about 0.35)
+  sliver:
+    - &sliver
+      what: polygon
+      points: [{shift: [-3, 4]}, {shift: [5, 5]}, {shift: [3, 4]}, {shift: [6, 5]}]
+  sliver_in:
+    - <<: *sliver
+      expand: -0.5
+  sliver_out:
+    - <<: *sliver
+      expand: 0.5
+  sliver_ref_in:
+    - {name: sliver, expand: -0.5}
+  sliver_ref_out:
+    - {name: sliver, expand: 0.5}
+  sliver_small_in:
+    - <<: *sliver
+      expand: -0.2
+  sliver_ref_small_in:
+    - {name: sliver, expand: -0.2}
+  # a wall from corner to corner, drawn there and back, which keeps the square and divides what it shrinks to
+  wall:
+    - &wall
+      what: polygon
+      points: [{shift: [0, 0]}, {shift: [10, 0]}, {shift: [0, 10]}, {shift: [-10, -10]}, {shift: [10, 10]}, {shift: [-10, 0]}]
+  wall_in:
+    - <<: *wall
+      expand: -1
+  wall_out:
+    - <<: *wall
+      expand: 1
+  wall_ref_in:
+    - {name: wall, expand: -1}
+  wall_ref_out:
+    - {name: wall, expand: 1}
+  # seven rooms in a row, whose walls run from the floor, which bends where each wall meets it, up to the ceiling and back
+  rooms:
+    - &rooms
+      what: polygon
+      points: [
+        {shift: [5, -1]},
+        {shift: [5, 1]}, {shift: [0, 10]}, {shift: [0, -10]}, {shift: [5, -1]},
+        {shift: [5, 1]}, {shift: [0, 10]}, {shift: [0, -10]}, {shift: [5, -1]},
+        {shift: [5, 1]}, {shift: [0, 10]}, {shift: [0, -10]}, {shift: [5, -1]},
+        {shift: [5, 1]}, {shift: [0, 10]}, {shift: [0, -10]}, {shift: [5, -1]},
+        {shift: [5, 1]}, {shift: [0, 10]}, {shift: [0, -10]}, {shift: [5, -1]},
+        {shift: [5, 1]}, {shift: [0, 10]}, {shift: [0, -10]}, {shift: [5, -1]},
+        {shift: [5, 1]}, {shift: [0, 10]}, {shift: [-70, 0]}, {shift: [0, -10]}
+      ]
+  rooms_in:
+    - <<: *rooms
+      expand: -1
+  rooms_out:
+    - <<: *rooms
+      expand: 1
+  # two squares whose edges lie 0.002 apart, next to an open line, which keep each their own inside when placed by a stack
+  near:
+    - what: rectangle
+      size: 10
+    - what: rectangle
+      size: 10
+      adjust.shift: [10.002, 5]
+    - what: path
+      segments:
+        - type: line
+          points: [{shift: [40, 0]}, {shift: [5, 0]}]
+  near_in:
+    - {name: near, operation: stack, expand: -1}
+  near_out:
+    - {name: near, operation: stack, expand: 1}
+  # lines of different parts never cancel each other, so these draw and expand as before: the same square stacked
+  # on itself, and two squares that share an edge, cut by a bar or filleted
+  twice_cut:
+    - &square
+      what: rectangle
+      size: 10
+    - <<: *square
+      operation: stack
+    - what: rectangle
+      size: [14, 4]
+      operation: subtract
+  twice_cut_in:
+    - {name: twice_cut, expand: -1}
+  twice_cut_out:
+    - {name: twice_cut, expand: 1}
+  shared_cut:
+    - *square
+    - <<: *square
+      operation: stack
+      adjust.shift: [10, 0]
+    - what: rectangle
+      size: [24, 4]
+      adjust.shift: [5, 0]
+      operation: subtract
+  shared_cut_in:
+    - {name: shared_cut, expand: -1}
+  shared_cut_out:
+    - {name: shared_cut, expand: 1}
+  twice_fillet:
+    - *square
+    - <<: *square
+      operation: stack
+      fillet: 1
+  twice_fillet_in:
+    - {name: twice_fillet, expand: -1}
+  twice_fillet_out:
+    - {name: twice_fillet, expand: 1}
+  shared_fillet:
+    - *square
+    - <<: *square
+      operation: stack
+      adjust.shift: [10, 0]
+      fillet: 1
+  shared_fillet_in:
+    - {name: shared_fillet, expand: -1}
+  shared_fillet_out:
+    - {name: shared_fillet, expand: 1}
+cases:
+  spike_plate: [spike_in]
+  sliver_plate: [sliver_ref_small_in]
