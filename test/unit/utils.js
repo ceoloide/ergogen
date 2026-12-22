@@ -268,6 +268,54 @@ describe('Utils', function() {
         u.inside([20, 5], contours).should.be.false
     })
 
+    it('stacked inside', function() {
+        // squares of size 10 centered on the given points, the pair sharing part of an edge, and the grid whole edges
+        const square = (x, y, r) => m.model.move(new m.models.RoundRectangle(10, 10, r), [x - 5, y - 5])
+        const pair = () => u.stack(square(0, 0, 2), square(1, 10, 2))
+        const grid = () => [[0, 0], [10, 10], [10, 0], [0, 10]].map(([x, y]) => square(x, y, 0)).reduce(u.stack)
+        const original = m.measure.isPointInsideModel
+        // a box at 24 positions on a ring of radius 25 around either, where some rays from it run along a shared edge,
+        // is judged outside every layer, and every layer outside it, whichever side of the boolean each is on
+        for (const [stacked, center] of [[pair, [0.5, 5]], [grid, [5, 5]]]) {
+            const squares = u.layers(stacked()).map(extents)
+            for (let angle = 0; angle < 360; angle += 15) {
+                const radians = angle * Math.PI / 180
+                const corner = [center[0] + 25 * Math.cos(radians) - 2, center[1] + 25 * Math.sin(radians) - 2]
+                const box = () => u.rect(4, 4, corner)
+                // so adding keeps every contour whole
+                const added_after = u.layers(u.add(stacked(), box()))
+                added_after.map(extents).should.deep.equal([...squares, extents(box())])
+                added_after.every(closed).should.be.true
+                const added_before = u.layers(u.add(box(), stacked()))
+                added_before.map(extents).should.deep.equal([extents(box()), ...squares])
+                added_before.every(closed).should.be.true
+                // subtracting keeps the side subtracted from
+                const subtracted_box = u.layers(u.subtract(stacked(), box()))
+                subtracted_box.map(extents).should.deep.equal(squares)
+                subtracted_box.every(closed).should.be.true
+                const subtracted_stack = u.layers(u.subtract(box(), stacked()))
+                subtracted_stack.map(extents).should.deep.equal([extents(box())])
+                subtracted_stack.every(closed).should.be.true
+                // and intersecting keeps nothing
+                u.intersect(stacked(), box()).should.deep.equal({models: {}})
+                u.intersect(box(), stacked()).should.deep.equal({models: {}})
+            }
+        }
+        // the stack is judged layer by layer only while the boolean runs, even when it ends in an error
+        m.measure.isPointInsideModel.should.equal(original)
+        let judged
+        sinon.stub(m.model, 'combine').callsFake(() => {
+            judged = m.measure.isPointInsideModel != original
+            throw new Error('combine')
+        })
+        u.add.bind(this, pair(), u.rect(4, 4)).should.throw('combine')
+        judged.should.be.true
+        m.measure.isPointInsideModel.should.equal(original)
+        // while shapes without a stack are left to makerjs alone
+        u.add.bind(this, u.rect(4, 4), u.rect(4, 4, [10, 0])).should.throw('combine')
+        judged.should.be.false
+    })
+
     it('semver', function() {
         const expected = {major: 1, minor: 0, patch: 0}
         u.semver('1.0.0').should.deep.equal(expected)

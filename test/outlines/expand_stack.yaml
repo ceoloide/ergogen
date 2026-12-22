@@ -50,6 +50,16 @@ outlines:
     - {name: pair_box, expand: -1}
   pair_box_out:
     - {name: pair_box, expand: 1}
+  # where rays from the box run along the edge the squares share
+  pair_box_low:
+    - {name: pair}
+    - what: rectangle
+      size: 4
+      adjust.shift: [-10, -13]
+  pair_box_low_in:
+    - {name: pair_box_low, expand: -1}
+  pair_box_low_out:
+    - {name: pair_box_low, expand: 1}
   # stacked contours inside another one are holes
   plate_pair:
     - what: rectangle
